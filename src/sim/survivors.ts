@@ -323,3 +323,37 @@ function fire(st: SimState, s: Survivor, a: number): void {
   alertNoise(st, s.x, s.y, 480);
 }
 
+
+/** Followers go where their leader goes: a floor change moves them out of
+    one state and into the next, standing on open floor beside the leader. */
+export function carryFollowers(from: SimState, to: SimState, world: World): void {
+  const list = from.survivors;
+  if (!list || list.length === 0) return;
+  const going = list.filter((s) => s.alive && s.leader >= 0 && to.players[s.leader]);
+  if (going.length === 0) return;
+  from.survivors = list.filter((s) => !going.includes(s));
+  const dest = (to.survivors ??= []);
+  going.forEach((s, i) => {
+    const p = to.players[s.leader];
+    let x = p.x;
+    let y = p.y;
+    for (let k = 0; k < 16; k++) {
+      const a = p.angle + Math.PI + (i - 1) * 0.8 + k * 0.7;
+      const d = 40 + (k % 4) * 14;
+      const tx = p.x + Math.cos(a) * d;
+      const ty = p.y + Math.sin(a) * d;
+      if (!blocked(world, tx, ty, s.r + 2)) {
+        x = tx;
+        y = ty;
+        break;
+      }
+    }
+    s.x = x;
+    s.y = y;
+    s.vx = 0;
+    s.vy = 0;
+    s.homeX = x;
+    s.homeY = y;
+    dest.push(s);
+  });
+}

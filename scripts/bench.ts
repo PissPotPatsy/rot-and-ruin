@@ -15,7 +15,7 @@ import { budgetLine, checkBudget } from './budget';
 export { budgetLine, checkBudget };
 
 const settings: Settings = {
-  quality: 'high', sound: false, volume: 0, shake: true, numbers: true, minimap: true, fps: false
+  quality: 'high', sound: false, volume: 0, shake: true, numbers: true, minimap: true, fps: false, autoFire: true
 };
 
 const KINDS: EnemyKind[] = ['shambler', 'runner', 'brute', 'spitter', 'screamer', 'bloater', 'stalker'];

@@ -183,6 +183,52 @@ function throwLure(st: SimState, p: PlayerState): void {
   addEvent(st, { t: 'flare', x: p.x, y: p.y });
 }
 
+/** Auto-attack: the survivor fires (or swings) on its own when it faces a
+    zombie its weapon can reach, with a clear line to it. Thrown weapons
+    never go off on their own, and an empty gun does not dry-fire. */
+const AUTO_CONE = 0.3;
+const AUTO_GUN_RANGE = 520;
+function autoTarget(st: SimState, world: World, p: PlayerState): boolean {
+  if (p.fireCd > 0 || p.reloading > 0) return false;
+  const slot = p.arsenal[p.cur];
+  if (!slot) return false;
+  const def = WEAPONS[slot.id];
+  if (def.thrown) return false;
+  if (!def.melee && slot.mag <= 0) return false;
+  if (def.melee && (p.meleeCd > 0 || p.stamina < 6)) return false;
+  const range = def.melee
+    ? (def.range || 52) + (p.nailBat ? 18 : 0)
+    : Math.min(AUTO_GUN_RANGE, def.speed * def.life * 0.85);
+  const c = Math.cos(p.angle);
+  const s = Math.sin(p.angle);
+  for (const e of st.enemies) {
+    if (e.hp <= 0) continue;
+    const dx = e.x - p.x;
+    const dy = e.y - p.y;
+    if (Math.abs(dx) > range + e.r || Math.abs(dy) > range + e.r) continue;
+    const d = Math.hypot(dx, dy);
+    if (d > range + e.r || d < 1) continue;
+    // in front: inside the cone, widened by the body's size up close
+    const along = (dx * c + dy * s) / d;
+    const cone = Math.cos(Math.min(1.2, AUTO_CONE + Math.atan2(e.r, d)));
+    if (along < cone) continue;
+    if (!def.melee) {
+      let clear = true;
+      const n = Math.ceil(d / 28);
+      for (let i = 1; i < n; i++) {
+        const t = i / n;
+        if (blocked(world, p.x + dx * t, p.y + dy * t, 2)) {
+          clear = false;
+          break;
+        }
+      }
+      if (!clear) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 /* A thumb is not a mouse. With stick aim, nudge a shot part of the way toward
    the nearest target already inside a narrow cone: enough to forgive a shaky
    stick, never enough to steal a shot taken at something else. Snapping exactly
@@ -459,6 +505,7 @@ export function stepPlayer(st: SimState, world: World, p: PlayerState, input: Pl
 
   p.angle = input.aim;
   if (input.fire && p.dodgeT <= 0) fireWeapon(st, p, input.assist);
+  else if (input.auto && p.dodgeT <= 0 && autoTarget(st, world, p)) fireWeapon(st, p, true);
 
   if (p.meleeT > 0.16) {
     p.vx += Math.cos(p.angle) * 26 * dt * 6;

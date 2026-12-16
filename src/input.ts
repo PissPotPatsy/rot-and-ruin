@@ -443,7 +443,12 @@ export class Input {
       return Math.atan2(w.y - py, w.x - px);
     }
     const a = this.touch.aim;
-    return a.active && Math.hypot(a.dx, a.dy) > AIM_DEAD ? Math.atan2(a.dy, a.dx) : last;
+    if (a.active && Math.hypot(a.dx, a.dy) > AIM_DEAD) return Math.atan2(a.dy, a.dx);
+    // no thumb on the aim stick: look where you run, so running into the
+    // horde fights it (auto-attack fires at what you face)
+    const m = this.touch.move;
+    if (m.active && Math.hypot(m.dx, m.dy) > MOVE_DEAD) return Math.atan2(m.dy, m.dx);
+    return last;
   }
 
   /** Build this frame's input for player one. */
@@ -514,6 +519,8 @@ export class Input {
       const rx = pad.axes[2] ?? 0;
       const ry = pad.axes[3] ?? 0;
       if (Math.hypot(rx, ry) > 0.22) this.p2angle = Math.atan2(ry, rx);
+      // right stick idle: face the way the left stick runs
+      else if (Math.hypot(ax, ay) > 0.18) this.p2angle = Math.atan2(ay, ax);
       p2.aim = this.p2angle;
       const b = pad.buttons;
       const pressed = (i: number): boolean => !!b[i] && b[i].pressed;

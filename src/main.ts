@@ -15,7 +15,7 @@ import { HOSPITAL_ARRIVAL_CLEARANCE, hospitalRoomSpot } from './sim/hospitalSpaw
 import { persistRun, resumeRun } from './sim/save';
 import { choosePerk } from './sim/act';
 import { craft } from './sim/craft';
-import { placeSurvivors } from './sim/survivors';
+import { carryFollowers, placeSurvivors } from './sim/survivors';
 import { enemyAIState, type EnemyAIState } from './sim/lifecycle';
 import { floorAt, roomZoneAt } from './sim/world';
 import { nextPending, type PendingCard } from './sim/pending';
@@ -869,7 +869,7 @@ export class Game {
     const aim = this.input.aim(p.x, p.y, this.renderer.camX, this.renderer.camY, this.renderer.zoom, p.angle);
 
     const inputs: InputState[] = [];
-    const i1 = { ...raw1, aim: p.alive ? aim : p.angle };
+    const i1 = { ...raw1, aim: p.alive ? aim : p.angle, auto: this.settings.autoFire };
     inputs.push(i1);
     // player two: the guest phone on a link, or the second pad and keys here
     const p2 = st.players.length > 1 ? st.players[1] : null;
@@ -877,7 +877,7 @@ export class Game {
     const p2input = this.online === 'host' ? this.remote2 : raw2;
     // the host folds the guest's latest phone input into its own sim
     if (this.online === 'host' && st.players.length > 1) inputs.push(this.remote2);
-    else if (p2 && p2input) inputs.push({ ...p2input, aim: p2.alive ? p2input.aim : p2.angle });
+    else if (p2 && p2input) inputs.push({ ...p2input, aim: p2.alive ? p2input.aim : p2.angle, auto: this.settings.autoFire });
 
     // a door, a lift call or the way out: E is a use key when a zone is underfoot
     if (this.checkUse(st, p, i1, true)) {
@@ -1013,7 +1013,7 @@ export class Game {
     const raw1 = this.input.poll();
     this.craftBench(raw1, p);
     const aim = this.input.aim(p.x, p.y, this.renderer.camX, this.renderer.camY, this.renderer.zoom, p.angle);
-    const input = { ...raw1, aim: p.alive ? aim : p.angle };
+    const input = { ...raw1, aim: p.alive ? aim : p.angle, auto: this.settings.autoFire };
     // the lift is a floor list, not an up/down press: open it on this phone and
     // keep the medkit bit out of the input so the host does not ride one floor
     const zone = this.useZone(p);
@@ -1333,6 +1333,7 @@ export class Game {
     this.state = st;
     this.world = getWorld(st.seed);
     this.populateHospital(st, 1);
+    carryFollowers(street, st, this.world);
     this.renderer.hud.announce('MERCY GENERAL', '1F · EMERGENCY');
     this.ui.toast('The lights are mostly dead');
     return true;
@@ -1361,6 +1362,7 @@ export class Game {
     this.state = upper;
     this.world = upperWorld;
     this.populateWalkin(upper);
+    carryFollowers(st, upper, upperWorld);
     this.renderer.hud.announce('UPSTAIRS', info.name);
     this.ui.toast('The stairs end on a second floor');
     return true;
@@ -1386,6 +1388,7 @@ export class Game {
     }
     street.hudPlace = '';
     street.hudPrompt = '';
+    carryFollowers(this.state, street, w.streetWorld);
     this.state = street;
     this.world = w.streetWorld;
     this.walkin = null;
@@ -1436,6 +1439,7 @@ export class Game {
     }
     street.hudPlace = '';
     street.hudPrompt = '';
+    carryFollowers(this.state, street, h.streetWorld);
     this.state = street;
     this.world = h.streetWorld;
     this.hospital = null;
@@ -1498,6 +1502,7 @@ export class Game {
     const h = this.hospital;
     if (!h) return false;
     this.audio.endScene();
+    const prevFloor = this.state;
     const from = this.state.players;
     const spawns = this.partySpawns(spawn, from.length);
     const cached = h.floors.get(target);
@@ -1523,6 +1528,7 @@ export class Game {
     h.floor = target;
     this.state = st;
     this.world = getWorld(st.seed);
+    if (prevFloor !== st) carryFollowers(prevFloor, st, this.world);
     this.renderer.hud.announce(FLOORS[target].short + ' · ' + FLOORS[target].name, '');
     return true;
   }

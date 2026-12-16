@@ -51,6 +51,12 @@ export function buildRunSave(st: SimState): RunSave {
     })),
     soldWalls: st.weaponWalls.filter((w) => w.sold).map((w) => w.id),
     searched: st.searched && st.searched.length > 0 ? [...st.searched] : undefined,
+    survivors: st.survivors
+      ? st.survivors.filter((s) => s.alive).map((s) => ({
+        name: s.name, x: s.x, y: s.y, hp: s.hp, weapon: s.weapon, leader: s.leader,
+        homeX: s.homeX, homeY: s.homeY, look: s.look
+      }))
+      : undefined,
     takenGuns: (st.floorWeapons ?? []).filter((f) => f.taken).map((f) => f.id),
     player2: capturePartner(st),
     pending: st.pending.length > 0
@@ -128,6 +134,7 @@ export function resumeRun(save: RunSave): SimState {
       .map((r) => ({ x: r.x, y: r.y, angle: r.angle, r: r.r, kind: r.kind as keyof typeof ENEMIES, seed: r.seed }));
   }
   applySoldWalls(st, save.soldWalls ?? []);
+  if (Array.isArray(save.survivors)) restoreSurvivors(st, save.survivors);
   if (Array.isArray(save.searched)) st.searched = save.searched.filter((n) => Number.isInteger(n) && n >= 0);
   if (Array.isArray(save.takenGuns)) {
     const taken = new Set(save.takenGuns);
@@ -208,4 +215,32 @@ function restoreMats(p: PlayerState, mats: unknown, bat: unknown): void {
     p.mats = out;
   }
   if (bat === true) p.nailBat = true;
+}
+
+/** Survivors come back only with known guns, sane numbers and a real leader. */
+function restoreSurvivors(st: SimState, list: unknown[]): void {
+  const out: NonNullable<SimState['survivors']> = [];
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    if (!num(r.x) || !num(r.y) || !num(r.hp) || r.hp <= 0) continue;
+    const weapon = typeof r.weapon === 'string' && ['pistol', 'smg', 'shotgun', 'rifle'].includes(r.weapon)
+      ? r.weapon as WeaponSlot['id'] : 'pistol';
+    const leader = num(r.leader) && r.leader >= 0 && r.leader < st.players.length ? Math.floor(r.leader) : -1;
+    const x = clamp(r.x, 20, WORLD_W - 20);
+    const y = clamp(r.y, 20, WORLD_H - 20);
+    out.push({
+      id: st.nextId++,
+      name: typeof r.name === 'string' ? r.name.slice(0, 12) : 'SURVIVOR',
+      x, y, vx: 0, vy: 0, r: 14, angle: 0,
+      hp: clamp(r.hp, 1, 90), maxHp: 90,
+      weapon, fireCd: 0.5, leader,
+      homeX: num(r.homeX) ? r.homeX : x, homeY: num(r.homeY) ? r.homeY : y,
+      alive: true, walkPhase: 0, recoil: 0, invuln: 0, dodgeT: 0, dodgeDir: 0, meleeT: 0,
+      arsenal: [{ id: weapon, mag: 0, reserve: 0 }], cur: 0,
+      look: num(r.look) ? Math.floor(r.look) % 4 : 0
+    });
+  }
+  st.survivors = out;
 }

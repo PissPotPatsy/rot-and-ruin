@@ -85,6 +85,7 @@ export class UI {
         else if (key === 'shake') this.settingsBuffered.shake = v === 'on';
         else if (key === 'numbers') this.settingsBuffered.numbers = v === 'on';
         else if (key === 'minimap') this.settingsBuffered.minimap = v === 'on';
+        else if (key === 'autoFire') this.settingsBuffered.autoFire = v === 'on';
         else if (key === 'fps') this.settingsBuffered.fps = v === 'on';
         this.handlers.ui();
         this.syncSettings(this.settingsBuffered);

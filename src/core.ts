@@ -147,6 +147,8 @@ export interface InputState {
   presses: number;
   /** aim came from a stick, so the sim may pull it gently toward a target */
   assist: boolean;
+  /** this survivor attacks on its own when it faces a zombie in range */
+  auto?: boolean;
 }
 
 export function emptyInput(aim = 0): InputState {
@@ -169,7 +171,8 @@ export function sanitizeInput(raw: unknown): InputState | null {
     fire: r.fire === true,
     sprint: r.sprint === true,
     presses: typeof r.presses === 'number' && Number.isFinite(r.presses) ? (r.presses >>> 0) : 0,
-    assist: r.assist === true
+    assist: r.assist === true,
+    auto: r.auto === true
   };
 }
 
@@ -185,6 +188,8 @@ export interface Settings {
   numbers: boolean;
   minimap: boolean;
   fps: boolean;
+  /** fire or swing on your own when you face a zombie in range */
+  autoFire: boolean;
 }
 
 export interface Meta {
@@ -206,7 +211,8 @@ export const DEFAULT_SETTINGS: Settings = {
   shake: true,
   numbers: true,
   minimap: true,
-  fps: false
+  fps: false,
+  autoFire: true
 };
 
 function readJSON<T>(key: string): T | null {
@@ -236,6 +242,7 @@ export function loadSettings(): Settings {
     if (typeof s.numbers === 'boolean') out.numbers = s.numbers;
     if (typeof s.minimap === 'boolean') out.minimap = s.minimap;
     if (typeof s.fps === 'boolean') out.fps = s.fps;
+    if (typeof s.autoFire === 'boolean') out.autoFire = s.autoFire;
   }
   return out;
 }
@@ -292,6 +299,19 @@ export interface RunPartnerSave {
   nailBat?: boolean;
 }
 
+/** One survivor as saved: where they are, who they follow, how hurt. */
+export interface RunSurvivorSave {
+  name: string;
+  x: number;
+  y: number;
+  hp: number;
+  weapon: string;
+  leader: number;
+  homeX: number;
+  homeY: number;
+  look: number;
+}
+
 /** A body left by the horde, kept so the street still tells the story on Resume. */
 export interface RunRemainSave {
   x: number;
@@ -318,6 +338,8 @@ export interface RunSave {
   players?: 1 | 2;
   /** wall shop ids already bought; absent in older saves */
   soldWalls?: number[];
+  /** the town's other survivors; absent in saves made before survivors */
+  survivors?: RunSurvivorSave[];
   /** furniture searched this run, and guns already picked up */
   searched?: number[];
   takenGuns?: number[];

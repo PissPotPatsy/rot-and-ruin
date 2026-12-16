@@ -1,0 +1,275 @@
+/* Gate for the survival features added on 2026-12-16: the noisemaker lure,
+   survivors (holdouts, joining, following across floors, saving), scavenging
+   and crafting, floor guns, and the co-op snapshot packing. Each check runs
+   the real sim and reports a named failure. */
+
+import { createState, createWalkinState, getWorld, walkinStairSpawns, registerWorld } from '../src/sim/state';
+import { step } from '../src/sim/step';
+import { spawnEnemy } from '../src/sim/spawn';
+import { choosePerk } from '../src/sim/act';
+import { buildRunSave, resumeRun } from '../src/sim/save';
+import { blocked } from '../src/sim/world';
+import { carryFollowers, placeSurvivors, updateSurvivors } from '../src/sim/survivors';
+import { RECIPES, canCraft, craft, searchables, SEARCH_TIME } from '../src/sim/craft';
+import { genWalkinFloor, walkinSeed } from '../src/sim/walkin';
+import { emptyInput, PRESS } from '../src/core';
+import { STEP } from '../src/sim/config';
+import type { SimState, World } from '../src/sim/types';
+
+export interface FeatureReport {
+  ok: boolean;
+  failures: string[];
+  metrics: Record<string, number | boolean | string>;
+}
+
+function settle(st: SimState): void {
+  while (st.pending.length) choosePerk(st, st.pending[0].slot, st.pending[0].options[0]);
+  st.paused = false;
+}
+
+/** Hunters around a survivor; a thrown noisemaker must pull them off. */
+function lureCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const st = createState(424242, 1);
+  const world = getWorld(424242);
+  const p = st.players[0];
+  p.hp = p.maxHp = 1e9;
+  st.spawnRadius = 1e5;
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    const x = p.x + Math.cos(a) * 300;
+    const y = p.y + Math.sin(a) * 300;
+    if (blocked(world, x, y, 16)) continue;
+    const e = spawnEnemy(st, 'shambler', x, y);
+    e.aware = 1.4;
+    e.lx = p.x;
+    e.ly = p.y;
+  }
+  const near: number[] = [];
+  for (let i = 0; i < 60 * 9; i++) {
+    st.darkness = 0.8;
+    settle(st);
+    const inp = emptyInput(Math.PI / 2 + 0.3);
+    if (i === 30) inp.presses = PRESS.lure;
+    if (i > 30) {
+      inp.mx = -0.6;
+      inp.my = -0.8;
+    }
+    step(st, world, [inp]);
+    st.events.length = 0;
+    if (i > 120 && i % 60 === 0) near.push(st.enemies.filter((e) => Math.hypot(e.x - p.x, e.y - p.y) < 200).length);
+  }
+  metrics.lureNearAfterThrow = Math.max(...near);
+  if ((p.lures ?? 0) !== 1) fail(`lure was not spent: ${p.lures}`);
+  if (Math.max(...near) > 0) fail(`zombies stayed on the survivor through the lure: ${near.join(',')}`);
+}
+
+/** Holdouts are placed, join on contact, follow, carry across a floor and save. */
+function survivorCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const st = createState(424242, 1);
+  const world = getWorld(424242);
+  placeSurvivors(st, world);
+  const list = st.survivors ?? [];
+  metrics.survivors = list.length;
+  if (list.length < 4) fail(`only ${list.length} survivors placed`);
+  if (list.some((s) => blocked(world, s.x, s.y, s.r - 2))) fail('a survivor starts inside a wall');
+  const p = st.players[0];
+  p.hp = p.maxHp = 1e9;
+  const s0 = list[0];
+  p.x = s0.x + 40;
+  p.y = s0.y;
+  if (blocked(world, p.x, p.y, p.r)) {
+    p.x = s0.x;
+    p.y = s0.y + 40;
+  }
+  step(st, world, [emptyInput(0)]);
+  if (s0.leader !== 0) fail('a reached holdout did not join');
+  // walk; the follower keeps up
+  let worst = 0;
+  let a = 0;
+  for (let i = 0; i < 60 * 20; i++) {
+    settle(st);
+    st.spawnRadius = 1e5;
+    a += 0.3 / 60;
+    const inp = emptyInput(a);
+    inp.mx = Math.cos(a);
+    inp.my = Math.sin(a);
+    step(st, world, [inp]);
+    st.events.length = 0;
+    if (s0.alive && i > 120) worst = Math.max(worst, Math.hypot(s0.x - p.x, s0.y - p.y));
+  }
+  metrics.followGapMax = Math.round(worst);
+  if (s0.alive && worst > 420) fail(`follower fell ${Math.round(worst)}px behind`);
+  // save and resume keep the follower
+  const save = JSON.parse(JSON.stringify(buildRunSave(st)));
+  const back = resumeRun(save);
+  const again = (back.survivors ?? []).find((s) => s.name === s0.name && s.leader === 0);
+  if (s0.alive && !again) fail('the follower was lost on save and resume');
+  // the follower walks up a staircase with its leader and back down
+  const b = world.rects.filter((r) => r.interior).findIndex((r) => r.floors === 2 && r.stair);
+  if (b >= 0 && s0.alive) {
+    const house = world.rects.filter((r) => r.interior)[b];
+    const seed = walkinSeed(424242, b, 1);
+    const upperWorld: World = genWalkinFloor(424242, b, 1, house);
+    registerWorld(seed, upperWorld);
+    const upper = createWalkinState(seed, st.players, walkinStairSpawns(upperWorld.walkin!.stair, 1));
+    carryFollowers(st, upper, upperWorld);
+    const up = (upper.survivors ?? []).includes(s0);
+    const left = (st.survivors ?? []).includes(s0);
+    if (!up || left) fail('the follower did not climb with its leader');
+    if (blocked(upperWorld, s0.x, s0.y, s0.r - 2)) fail('the follower arrived inside a wall upstairs');
+    updateSurvivors(upper, upperWorld, STEP);
+    carryFollowers(upper, st, world);
+    if (!(st.survivors ?? []).includes(s0)) fail('the follower did not come back down');
+  }
+}
+
+/** Furniture yields materials once; recipes spend exactly their cost. */
+function craftCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const st = createState(424242, 1);
+  const world = getWorld(424242);
+  const p = st.players[0];
+  p.hp = p.maxHp = 1e9;
+  const list = searchables(world).filter((s) => s.rich).slice(0, 20);
+  metrics.searchable = searchables(world).length;
+  for (const s of list) {
+    const r = s.rect;
+    let placed = false;
+    for (const [ox, oy] of [[0, r.h / 2 + 18], [0, -r.h / 2 - 18], [r.w / 2 + 18, 0], [-r.w / 2 - 18, 0]]) {
+      const x = r.x + r.w / 2 + ox;
+      const y = r.y + r.h / 2 + oy;
+      if (!blocked(world, x, y, p.r)) {
+        p.x = x;
+        p.y = y;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) continue;
+    p.vx = 0;
+    p.vy = 0;
+    st.enemies.length = 0;
+    for (let i = 0; i < Math.ceil(SEARCH_TIME / STEP) + 6; i++) {
+      step(st, world, [emptyInput(0)]);
+      st.events.length = 0;
+    }
+  }
+  const searched = st.searched?.length ?? 0;
+  metrics.searched = searched;
+  const total = Object.values(p.mats ?? {}).reduce((a, b) => a + (b ?? 0), 0);
+  metrics.materials = total;
+  if (searched < 10) fail(`only ${searched} containers searched`);
+  if (total < 10) fail(`only ${total} materials from ${searched} searches`);
+  // a second pass finds nothing new
+  const n = searched;
+  for (let i = 0; i < 120; i++) step(st, world, [emptyInput(0)]);
+  if ((st.searched?.length ?? 0) !== n) fail('a container was searched twice');
+  // spend exactly the cost
+  p.mats = { scrap: 6, tape: 6, cloth: 6, chem: 6, parts: 6, nails: 6 };
+  const lure = RECIPES.find((r) => r.id === 'lure')!;
+  p.lures = 0;
+  if (!canCraft(p, lure) || !craft(st, 0, 'lure')) fail('could not craft a noisemaker');
+  if (p.lures !== 1 || p.mats.parts !== 5 || p.mats.tape !== 5 || p.mats.scrap !== 5) fail('noisemaker cost or result is wrong');
+  // a full bag is not charged
+  p.lures = 4;
+  const before = JSON.stringify(p.mats);
+  if (craft(st, 0, 'lure') || JSON.stringify(p.mats) !== before) fail('a full bag was charged');
+  if (!craft(st, 0, 'bat') || !p.nailBat) fail('nail bat did not craft');
+  if (craft(st, 0, 'bat')) fail('nail bat crafted twice');
+}
+
+/** Guns lie in rooms, clear of furniture, and are picked up once. */
+function floorGunCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const st = createState(424242, 1);
+  const world = getWorld(424242);
+  const guns = st.floorWeapons ?? [];
+  metrics.floorGuns = guns.length;
+  if (guns.length < 8) fail(`only ${guns.length} guns placed`);
+  if (guns.some((g) => blocked(world, g.x, g.y, 6))) fail('a gun lies inside furniture or a wall');
+  const p = st.players[0];
+  const g = guns[0];
+  if (g) {
+    p.x = g.x;
+    p.y = g.y;
+    const had = p.arsenal.length;
+    step(st, world, [emptyInput(0)]);
+    if (!g.taken) fail('standing on a gun did not pick it up');
+    if (p.arsenal.length !== had + 1 && !p.arsenal.some((w) => w.id === g.weapon)) fail('the picked-up gun is not in the arsenal');
+  }
+}
+
+/** Auto-attack fires at a zombie in front, not behind, not through walls,
+    not on an empty gun, and the knife swings at one in reach. */
+function autoCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const world = getWorld(424242);
+  const shots = (setup: (st: SimState) => void, aim: number, ticks = 40): number => {
+    const st = createState(424242, 1);
+    const p = st.players[0];
+    p.hp = p.maxHp = 1e9;
+    st.spawnRadius = 1e5;
+    setup(st);
+    let n = 0;
+    for (let i = 0; i < ticks; i++) {
+      step(st, world, [{ ...emptyInput(aim), auto: true }]);
+      for (const e of st.events) if (e.t === 'shot' || e.t === 'melee' || e.t === 'dry') n++;
+      st.events.length = 0;
+    }
+    return n;
+  };
+  const ahead = (st: SimState, dx: number, dy: number): void => {
+    const p = st.players[0];
+    const e = spawnEnemy(st, 'shambler', p.x + dx, p.y + dy);
+    e.speed = 0;
+    e.hp = e.maxHp = 1e6;
+  };
+  const front = shots((st) => ahead(st, 180, 0), 0);
+  const behind = shots((st) => ahead(st, -180, 0), 0);
+  const empty = shots((st) => {
+    ahead(st, 180, 0);
+    const slot = st.players[0].arsenal.find((w) => w.id === 'pistol')!;
+    slot.mag = 0;
+    slot.reserve = 0;
+  }, 0);
+  const knife = shots((st) => {
+    const p = st.players[0];
+    p.cur = p.arsenal.findIndex((w) => w.id === 'knife');
+    ahead(st, 40, 0);
+  }, 0);
+  metrics.autoFront = front;
+  metrics.autoBehind = behind;
+  if (front < 2) fail(`auto-attack did not fire at a zombie in front (${front})`);
+  if (behind !== 0) fail(`auto-attack fired at a zombie behind (${behind})`);
+  if (empty !== 0) fail(`auto-attack dry-fired an empty gun (${empty})`);
+  if (knife < 1 && st0HasKnife()) fail('auto-attack did not swing the knife at a zombie in reach');
+  // never through a wall: put the zombie on the far side of the nearest building wall
+  const st = createState(424242, 1);
+  const p = st.players[0];
+  const wall = world.rects.find((r) => r.kind === 'building' && !r.angle && Math.hypot(r.x + r.w / 2 - p.x, r.y + r.h / 2 - p.y) < 1600 && r.w > 200);
+  if (wall) {
+    const through = shots((s2) => {
+      const q = s2.players[0];
+      q.x = wall.x - 60;
+      q.y = wall.y + wall.h / 2;
+      const e = spawnEnemy(s2, 'shambler', wall.x + 120, q.y);
+      e.speed = 0;
+      e.hp = 1e6;
+    }, 0);
+    metrics.autoThroughWall = through;
+    if (through !== 0) fail(`auto-attack fired through a wall (${through})`);
+  }
+}
+
+function st0HasKnife(): boolean {
+  return createState(424242, 1).players[0].arsenal.some((w) => w.id === 'knife');
+}
+
+export function featureAudit(): FeatureReport {
+  const failures: string[] = [];
+  const metrics: FeatureReport['metrics'] = {};
+  const fail = (m: string): void => { failures.push(m); };
+  lureCheck(fail, metrics);
+  survivorCheck(fail, metrics);
+  craftCheck(fail, metrics);
+  floorGunCheck(fail, metrics);
+  autoCheck(fail, metrics);
+  return { ok: failures.length === 0, failures, metrics };
+}

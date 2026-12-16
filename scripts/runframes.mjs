@@ -280,6 +280,12 @@ if (process.argv[2] === 'generation') {
   if (!ok) process.exitCode = 1;
   process.exit();
 }
+if (process.argv[2] === 'features') {
+  const r = mod.featureAudit();
+  console.log(JSON.stringify({ featuresOk: r.ok, ...r }));
+  if (!r.ok) process.exitCode = 1;
+  process.exit();
+}
 if (process.argv[2] === 'transition') {
   const ok = await mod.walkinTransitionCheck();
   console.log(JSON.stringify({ walkinTransitionOk: ok }));

@@ -51,6 +51,8 @@ import { checkGeneration } from './generation';
 import { interiorAudit } from './interiorAudit';
 import { townAudit } from './townAudit';
 import { layoutAudit } from './layoutAudit';
+import { featureAudit } from './featureAudit';
+export { featureAudit };
 import { FURNITURE_KINDS } from '../src/sim/furniture';
 export { audioAudit } from './audioAudit';
 export { lifecycleAudit } from './lifecycleAudit';
@@ -68,7 +70,7 @@ export { corridorShots } from './corridorShots';
 export { stairShots } from './stairShots';
 
 const settings: Settings = {
-  quality: 'high', sound: false, volume: 0, shake: true, numbers: true, minimap: true, fps: false
+  quality: 'high', sound: false, volume: 0, shake: true, numbers: true, minimap: true, fps: false, autoFire: true
 };
 
 /** Paint the whole world with the shipped terrain renderer, so the town map
@@ -4888,7 +4890,7 @@ export function seams(): Record<string, unknown> {
   st.time = 9;
   r.camX = 2048;
   r.camY = 1500;
-  r.render(st, w, p, { quality: 'high', sound: false, volume: 0, shake: false, numbers: false, minimap: false, fps: false }, 0.016);
+  r.render(st, w, p, { quality: 'high', sound: false, volume: 0, shake: false, numbers: false, minimap: false, fps: false, autoFire: true }, 0.016);
   const ctx = (c as unknown as { getContext: (t: string) => CanvasRenderingContext2D }).getContext('2d');
   const col = 450; // chunk boundary 2048 maps here
   const out: number[][] = [];
