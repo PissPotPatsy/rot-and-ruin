@@ -340,6 +340,8 @@ export interface RunSave {
   soldWalls?: number[];
   /** the town's other survivors; absent in saves made before survivors */
   survivors?: RunSurvivorSave[];
+  /** boarded doorways by world door index; absent in older saves */
+  barricades?: { door: number; hp: number }[];
   /** furniture searched this run, and guns already picked up */
   searched?: number[];
   takenGuns?: number[];

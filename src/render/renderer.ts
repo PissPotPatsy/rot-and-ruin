@@ -1,3 +1,4 @@
+import { barricadeHere } from '../sim/barricade';
 import { TAU, clamp, damp, type Settings } from '../core';
 import type { TouchUI } from '../input';
 import { WEAPONS, flashlightPower } from '../sim/config';
@@ -16,7 +17,7 @@ import { QualityFallback, STAGES, type Quality } from './quality';
 import {
   drawBarrel, drawBuildingGlow, drawCloud, drawCrate, drawFeedMarks, drawJunk,
   drawFlare, drawLamp, drawPickup, drawRemains, drawStreetLamps,
-  drawWeaponWall, drawFloorWeapon, lampLight, type View
+  drawWeaponWall, drawFloorWeapon, drawBarricade, lampLight, type View
 } from './props';
 
 /** Framebuffer ceiling in device pixels: keeps high-DPI windows off the frame budget. */
@@ -420,6 +421,10 @@ export class Renderer {
     for (const f of st.floorWeapons ?? []) {
       if (f.taken || !this.inView(v, f.x, f.y, 40)) continue;
       drawFloorWeapon(ctx, f, this.time);
+    }
+    for (const b of st.barricades ?? []) {
+      if (!this.inView(v, b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h)) || !barricadeHere(world, b)) continue;
+      drawBarricade(ctx, b);
     }
     const wallCash = st.players.reduce((max, q) => Math.max(max, q.alive ? q.cash : 0), 0);
     for (const w of st.weaponWalls) {

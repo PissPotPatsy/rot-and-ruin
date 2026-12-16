@@ -8,6 +8,7 @@ import { perf } from './perf';
 import { tickPhase } from './state';
 import { updateSurvivors } from './survivors';
 import { updateSearch } from './craft';
+import { updateBarricades } from './barricade';
 
 const FLOW_INTERVAL = 0.22;
 
@@ -78,6 +79,7 @@ export function step(st: SimState, world: World, inputs: PlayerInput[], dt = STE
   const aiStart = perf.timing ? performance.now() : 0;
   updateEnemies(st, world, dt);
   updateSurvivors(st, world, dt);
+  updateBarricades(st, world, dt);
   updateFeeding(st, world, dt);
   updateTurns(st, dt);
   if (perf.timing) perf.aiMs += performance.now() - aiStart;

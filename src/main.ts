@@ -400,7 +400,7 @@ export class Game {
         this.remote2 = { ...input, presses: this.remote2.presses | input.presses };
       },
       onPerk: (id) => this.applyGuestPerk(id),
-      onCraft: (id) => { craft(this.state, 1, id); },
+      onCraft: (id) => { craft(this.state, 1, id, this.streetOnly()); },
       onElevator: () => this.guestElevator(),
       onFloor: (floor) => this.guestFloor(floor),
       onRetry: () => this.startOnlineHost(),
@@ -1003,7 +1003,12 @@ export class Game {
       this.netGuest?.sendCraft(id);
       return;
     }
-    if (!craft(this.state, this.local, id)) this.audio.dry();
+    if (!craft(this.state, this.local, id, this.streetOnly())) this.audio.dry();
+  }
+
+  /** Doorways can only be boarded on the street, not inside a store or upstairs. */
+  private streetOnly(): World | undefined {
+    return this.hospital || this.walkin ? undefined : this.world;
   }
 
   /** Guest phones do not step the sim. They send input and draw snapshots. */

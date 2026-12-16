@@ -3,7 +3,7 @@ import { drawStairs } from './stairs';
 import { ENEMIES } from '../sim/config';
 import { GARMENT_HALF_H, GARMENT_HALF_W } from '../sim/furniture';
 import { CEILING_LAMP, RUG } from '../sim/propFootprint';
-import type {
+import type { Barricade,
   Crate, Flare, Lamp, Pickup, Remain, SimState, WallMark, WeaponId, WeaponWall,
   World, WorldCircle, WorldProp, WorldRect
 } from '../sim/types';
@@ -3389,5 +3389,60 @@ function drawLure(ctx: CanvasRenderingContext2D, f: Flare, time: number): void {
   ctx.beginPath();
   ctx.arc(0, -8.5, 2, 0, TAU);
   ctx.fill();
+  ctx.restore();
+}
+
+/** Planks nailed across a doorway; they split and fall away as the dead bash them. */
+export function drawBarricade(ctx: CanvasRenderingContext2D, b: Barricade): void {
+  const wide = b.w > b.h;
+  const len = wide ? b.w : b.h;
+  const health = Math.max(0, b.hp / b.max);
+  // three planks while whole, two when hurt, one at the end
+  const planks = health > 0.66 ? 3 : health > 0.33 ? 2 : 1;
+  ctx.save();
+  ctx.translate(b.x + b.w / 2, b.y + b.h / 2);
+  if (!wide) ctx.rotate(Math.PI / 2);
+  // shadow under the boards
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(-len / 2 + 2, -6, len, 14);
+  const tilt = [-0.09, 0.07, -0.03];
+  const shift = [-5, 1, 6];
+  const tone = ['#8a6a46', '#7a5c3c', '#937250'];
+  for (let i = 0; i < planks; i++) {
+    ctx.save();
+    ctx.translate(0, shift[i]);
+    ctx.rotate(tilt[i]);
+    const pl = len + 10;
+    ctx.fillStyle = tone[i];
+    ctx.fillRect(-pl / 2, -3.5, pl, 7);
+    // grain and a darker edge
+    ctx.fillStyle = 'rgba(40,24,10,0.45)';
+    ctx.fillRect(-pl / 2, 2, pl, 1.5);
+    ctx.fillStyle = 'rgba(255,235,200,0.12)';
+    ctx.fillRect(-pl / 2, -3.5, pl, 1.2);
+    // nail heads near each end
+    ctx.fillStyle = '#c9c4b8';
+    for (const nx of [-pl / 2 + 5, pl / 2 - 5]) {
+      ctx.beginPath();
+      ctx.arc(nx, 0, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // splits once the planks are worn
+  if (health < 0.8) {
+    ctx.strokeStyle = 'rgba(30,16,6,0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    const cracks = health < 0.4 ? 3 : 1;
+    for (let k = 0; k < cracks; k++) {
+      const cx = (-0.3 + k * 0.3) * len;
+      ctx.moveTo(cx, -6);
+      ctx.lineTo(cx + 4, -1);
+      ctx.lineTo(cx - 2, 3);
+      ctx.lineTo(cx + 3, 8);
+    }
+    ctx.stroke();
+  }
   ctx.restore();
 }

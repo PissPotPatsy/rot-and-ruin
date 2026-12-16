@@ -1,6 +1,7 @@
 import { clamp, mulberry32 } from '../core';
 import { FLARE_MAX, LURE_MAX, WEAPONS } from './config';
 import { addAmmo } from './act';
+import { boardUp } from './barricade';
 import { cornersOf, isRotated } from './geom';
 import type { PlayerState, SimEvent, SimState, World, WorldRect } from './types';
 
@@ -36,7 +37,8 @@ export const RECIPES: Recipe[] = [
   { id: 'pipe', name: 'PIPE BOMB', desc: '+1 frag grenade', cost: { scrap: 2, chem: 2, tape: 1 } },
   { id: 'flare', name: 'ROAD FLARE', desc: '+1 flare', cost: { chem: 1, cloth: 1 } },
   { id: 'ammo', name: 'HANDLOADS', desc: 'Half a box for every gun', cost: { scrap: 2, chem: 1 } },
-  { id: 'bat', name: 'NAIL BAT', desc: 'Melee hits much harder and reaches further', cost: { scrap: 1, nails: 3, tape: 2 } }
+  { id: 'bat', name: 'NAIL BAT', desc: 'Melee hits much harder and reaches further', cost: { scrap: 1, nails: 3, tape: 2 } },
+  { id: 'board', name: 'BOARD UP', desc: 'Planks across the doorway you stand in', cost: { scrap: 2, nails: 2 } }
 ];
 
 /** What each kind of furniture tends to hold, as weights. */
@@ -208,7 +210,7 @@ export function canCraft(p: PlayerState, r: Recipe): boolean {
 
 /** Make one thing. Returns false (and spends nothing) if it cannot be made
     or the result would not fit in the bag. */
-export function craft(st: SimState, slot: number, id: string): boolean {
+export function craft(st: SimState, slot: number, id: string, world?: World): boolean {
   const p = st.players[slot];
   const r = RECIPES.find((q) => q.id === id);
   if (!p || !p.alive || !r || !canCraft(p, r)) return false;
@@ -232,6 +234,12 @@ export function craft(st: SimState, slot: number, id: string): boolean {
     ok = addAmmo(p, 0.5);
   } else if (id === 'bat') {
     p.nailBat = true;
+  } else if (id === 'board') {
+    if (!world || !boardUp(st, world, p)) {
+      p.lootMsg = 'STAND IN A DOORWAY';
+      p.lootT = 1.6;
+      return false;
+    }
   }
   if (!ok) return false;
   for (const k of Object.keys(r.cost) as Mat[]) p.mats![k] = (p.mats![k] ?? 0) - r.cost[k]!;

@@ -12,6 +12,7 @@ import { blocked } from '../src/sim/world';
 import { carryFollowers, placeSurvivors, updateSurvivors } from '../src/sim/survivors';
 import { RECIPES, canCraft, craft, searchables, SEARCH_TIME } from '../src/sim/craft';
 import { genWalkinFloor, walkinSeed } from '../src/sim/walkin';
+import { BARRICADE_HP, doorAt } from '../src/sim/barricade';
 import { emptyInput, PRESS } from '../src/core';
 import { STEP } from '../src/sim/config';
 import type { SimState, World } from '../src/sim/types';
@@ -183,6 +184,114 @@ function craftCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']
   if (craft(st, 0, 'bat')) fail('nail bat crafted twice');
 }
 
+/** Planks on a front door hold a pack off for a while, then give way; people climb over. */
+function barricadeCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const world = getWorld(424242);
+  const doors = world.doors ?? [];
+  // a house front door on the street: on the outer wall, with open ground outside
+  let pick: { i: number; ix: number; iy: number; ox: number; oy: number } | null = null;
+  for (const b of world.rects) {
+    if (!b.interior || b.use !== 'house' || b.angle) continue;
+    for (let i = 0; i < doors.length && !pick; i++) {
+      const d = doors[i];
+      const cx = d.x + d.w / 2;
+      const cy = d.y + d.h / 2;
+      const wide = d.w > d.h;
+      const onEdge = wide
+        ? cx > b.x && cx < b.x + b.w && (Math.abs(cy - b.y - 9) < 4 || Math.abs(cy - (b.y + b.h - 9)) < 4)
+        : cy > b.y && cy < b.y + b.h && (Math.abs(cx - b.x - 9) < 4 || Math.abs(cx - (b.x + b.w - 9)) < 4);
+      if (!onEdge) continue;
+      const nx = wide ? 0 : cx < b.x + b.w / 2 ? 1 : -1;
+      const ny = wide ? (cy < b.y + b.h / 2 ? 1 : -1) : 0;
+      const ix = cx + nx * 70, iy = cy + ny * 70, ox = cx - nx * 150, oy = cy - ny * 150;
+      if (blocked(world, ix, iy, 14) || blocked(world, ox, oy, 40)) continue;
+      pick = { i, ix, iy, ox, oy };
+    }
+    if (pick) break;
+  }
+  if (!pick) return fail('no house front door to board');
+  const d = doors[pick.i];
+  const run = (board: boolean): { firstIn: number; st: SimState } => {
+    const st = createState(424242, 1);
+    st.enemies.length = 0;
+    st.spawnRadius = 1e5;
+    const p = st.players[0];
+    p.hp = p.maxHp = 1e9;
+    p.x = d.x + d.w / 2;
+    p.y = d.y + d.h / 2;
+    if (doorAt(world, p.x, p.y) !== pick!.i) fail('the doorway lookup missed the door the player stands in');
+    if (board) {
+      p.mats = { scrap: 2, nails: 2 };
+      if (!craft(st, 0, 'board', world)) fail('could not board the door');
+      if (craft(st, 0, 'board', world)) fail('boarded the same door twice');
+      if ((p.mats.scrap ?? 0) !== 0 || (p.mats.nails ?? 0) !== 0) fail('boarding cost is wrong');
+    }
+    p.x = pick!.ix;
+    p.y = pick!.iy;
+    for (let k = 0; k < 4; k++) {
+      const e = spawnEnemy(st, 'shambler', pick!.ox + (k - 1.5) * 24, pick!.oy);
+      e.aware = 2;
+      e.lx = p.x;
+      e.ly = p.y;
+    }
+    // the inside side of the wall, measured along the door's thin axis
+    const wide = d.w > d.h;
+    const inside = (x: number, y: number): boolean => wide
+      ? Math.sign(y - (d.y + d.h / 2)) === Math.sign(pick!.iy - (d.y + d.h / 2)) && Math.abs(y - (d.y + d.h / 2)) > 20
+      : Math.sign(x - (d.x + d.w / 2)) === Math.sign(pick!.ix - (d.x + d.w / 2)) && Math.abs(x - (d.x + d.w / 2)) > 20;
+    let firstIn = -1;
+    for (let t = 0; t < 60 * 40 && firstIn < 0; t++) {
+      settle(st);
+      p.hp = p.maxHp;
+      p.x = pick!.ix;
+      p.y = pick!.iy;
+      step(st, world, [emptyInput(0)]);
+      st.events.length = 0;
+      if (st.enemies.some((e) => Math.hypot(e.x - pick!.ix, e.y - pick!.iy) < 160 && inside(e.x, e.y))) firstIn = t / 60;
+    }
+    return { firstIn, st };
+  };
+  const open = run(false);
+  const boarded = run(true);
+  metrics.barricadeOpenIn = open.firstIn;
+  metrics.barricadeHeldFor = boarded.firstIn;
+  if (open.firstIn < 0) fail('walkers never came through the open door (test is not exercising it)');
+  if (boarded.firstIn >= 0 && boarded.firstIn < open.firstIn + 3) fail(`planks held only ${boarded.firstIn}s (open door ${open.firstIn}s)`);
+  if (boarded.firstIn < 0) fail('the planks never broke');
+  if ((boarded.st.barricades ?? []).length !== 0) fail('a broken barricade stayed up');
+
+  // people climb over; save and resume keep the planks
+  const st = createState(424242, 1);
+  st.enemies.length = 0;
+  st.spawnRadius = 1e5;
+  const p = st.players[0];
+  p.x = d.x + d.w / 2;
+  p.y = d.y + d.h / 2;
+  p.mats = { scrap: 2, nails: 2 };
+  craft(st, 0, 'board', world);
+  st.barricades![0].hp = 77;
+  const back = resumeRun(buildRunSave(st)!);
+  const kept = back.barricades ?? [];
+  if (kept.length !== 1 || kept[0].door !== pick.i || Math.round(kept[0].hp) !== 77 || kept[0].max !== BARRICADE_HP) {
+    fail('barricade did not survive save and resume');
+  }
+  p.x = pick.ox * 0.5 + (d.x + d.w / 2) * 0.5;
+  p.y = pick.oy * 0.5 + (d.y + d.h / 2) * 0.5;
+  const tx = pick.ix, ty = pick.iy;
+  let crossed = false;
+  for (let t = 0; t < 60 * 4 && !crossed; t++) {
+    settle(st);
+    const inp = emptyInput(0);
+    const dx = tx - p.x, dy = ty - p.y, m = Math.hypot(dx, dy) || 1;
+    inp.mx = dx / m;
+    inp.my = dy / m;
+    step(st, world, [inp]);
+    st.events.length = 0;
+    if (Math.hypot(p.x - tx, p.y - ty) < 20) crossed = true;
+  }
+  if (!crossed) fail('the player could not climb over their own planks');
+}
+
 /** Guns lie in rooms, clear of furniture, and are picked up once. */
 function floorGunCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
   const st = createState(424242, 1);
@@ -327,6 +436,7 @@ export function featureAudit(): FeatureReport {
   survivorCheck(fail, metrics);
   craftCheck(fail, metrics);
   floorGunCheck(fail, metrics);
+  barricadeCheck(fail, metrics);
   autoCheck(fail, metrics);
   netCheck(fail, metrics);
   return { ok: failures.length === 0, failures, metrics };

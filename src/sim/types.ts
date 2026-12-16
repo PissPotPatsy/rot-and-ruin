@@ -660,6 +660,18 @@ export interface World {
   }[];
 }
 
+/** Planks nailed across a doorway. Zombies have to bash through; people climb over. */
+export interface Barricade {
+  id: number;
+  /** index into world.doors */
+  door: number;
+  x: number; y: number; w: number; h: number;
+  hp: number;
+  max: number;
+  /** seconds since the last bash sound */
+  bashT: number;
+}
+
 export interface SimState {
   seed: number;
   rng: number;
@@ -688,6 +700,8 @@ export interface SimState {
   searched?: number[];
   /** other survivors in town; absent in older snapshots */
   survivors?: Survivor[];
+  /** doorways boarded up by the players; absent in older snapshots */
+  barricades?: Barricade[];
   decals: Decal[];
   /** bodies left by the horde; the living stop to feed on them */
   remains: Remain[];

@@ -1,3 +1,4 @@
+import { CLIMB_SLOW, onBarricade } from './barricade';
 import {
   TAU, angDiff, clamp, dist, dist2, lerp, rngNext, rngRange, segCircle, PRESS
 } from '../core';
@@ -477,7 +478,8 @@ export function stepPlayer(st: SimState, world: World, p: PlayerState, input: Pl
     p.vx = Math.cos(p.dodgeDir) * sp;
     p.vy = Math.sin(p.dodgeDir) * sp;
   } else {
-    const spd = p.speed * d.speed * (sprinting ? SPRINT_MUL : 1);
+    const spd = p.speed * d.speed * (sprinting ? SPRINT_MUL : 1) *
+      (st.barricades?.length && onBarricade(st, world, p.x, p.y, 10) ? CLIMB_SLOW : 1);
     // a short ramp: taps stay precise, but a diagonal key change lands in ~0.1s
     const accel = ml > 0 ? 30 : 24;
     p.vx = lerp(p.vx, mx * spd, Math.min(1, dt * accel));

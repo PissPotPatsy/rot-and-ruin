@@ -1,7 +1,8 @@
+import { restoreBarricades } from './barricade';
 import { clamp, writeRun } from '../core';
 import type { RunPartnerSave, RunPendingSave, RunSave, RunWeaponSave } from '../core';
 import { ENEMIES, FLARE_MAX, LURE_MAX, PERKS_BY_ID, WEAPONS, WORLD_H, WORLD_W } from './config';
-import { applySoldWalls, createState, starterArsenal, tickPhase } from './state';
+import { applySoldWalls, createState, getWorld, starterArsenal, tickPhase } from './state';
 import type { PlayerState, SimState, WeaponSlot } from './types';
 
 /** Keep only the partner state that would be lost on Resume. */
@@ -58,6 +59,9 @@ export function buildRunSave(st: SimState): RunSave {
       }))
       : undefined,
     takenGuns: (st.floorWeapons ?? []).filter((f) => f.taken).map((f) => f.id),
+    barricades: st.barricades && st.barricades.length > 0
+      ? st.barricades.map((b) => ({ door: b.door, hp: Math.round(b.hp) }))
+      : undefined,
     player2: capturePartner(st),
     pending: st.pending.length > 0
       ? st.pending.map((q) => ({ slot: q.slot, options: [...q.options] }))
@@ -135,6 +139,10 @@ export function resumeRun(save: RunSave): SimState {
   }
   applySoldWalls(st, save.soldWalls ?? []);
   if (Array.isArray(save.survivors)) restoreSurvivors(st, save.survivors);
+  if (Array.isArray(save.barricades)) {
+    st.barricades = restoreBarricades(getWorld(save.seed), save.barricades);
+    for (const b of st.barricades) b.id = st.nextId++;
+  }
   if (Array.isArray(save.searched)) st.searched = save.searched.filter((n) => Number.isInteger(n) && n >= 0);
   if (Array.isArray(save.takenGuns)) {
     const taken = new Set(save.takenGuns);
