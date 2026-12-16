@@ -130,6 +130,12 @@ Senses
 - Walking is silent; running is heard within 320 px a few times a second
   (the Muffled perk shrinks it like gunfire).
 
+Lighting: the flashlight and each player's own glow reuse last frame's shadow
+shape while the player stands still (under a quarter pixel and a fifth of a
+degree of change). Standing still, the lighting script went from about 2.7 ms
+to 1.5 ms a frame. Fewer flashlight rays on phones was tried and left out:
+it saved only about 5%, because wall corners make up most of a beam's cost.
+
 Survivors cost about 4% of the simulation themselves; most of their cost is
 the four zombies each holdout starts with, which the far-zombie rule now
 handles.

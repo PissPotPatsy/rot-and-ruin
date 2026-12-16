@@ -141,7 +141,14 @@ function tracePool(g: CanvasRenderingContext2D, l: { x: number; y: number }, pts
 /** Cast shapes of fixed lamps, per town. */
 const LAMP_POLYS = new WeakMap<World, Map<string, number[]>>();
 
+/** Recently cast shapes of moving lights kept for reuse. */
+const STILL_KEEP = 8;
+
 export class Lighting {
+  private frame = 0;
+  private stillWorld: World | null = null;
+  private still: { x: number; y: number; r: number; angle: number; cone?: number; rays: number; walls: boolean; poly: number[]; used: number }[] = [];
+
   private layer: HTMLCanvasElement;
   private g: CanvasRenderingContext2D;
   private s = 0.5;
@@ -228,6 +235,9 @@ export class Lighting {
       }
     }
 
+    this.frame++;
+    // fewer rays on phones was measured and left out: wall corners, not rays,
+    // make up most of a beam's cost, so 34 rays saved only about 5%
     const rays = quality === 'low' ? 24 : quality === 'med' ? 34 : 46;
     this.pools.length = 0;
     for (const l of near) {
@@ -354,7 +364,7 @@ export class Lighting {
       is cast once and reused; anything that moves (the flashlight, a flare,
       a muzzle flash) is cast fresh every frame. */
   private lampPolygon(world: World, l: Light, rays: number, wallsOnly: boolean): number[] {
-    if (!l.lamp || l.cone !== undefined) return this.visibilityPolygon(world, l, rays, wallsOnly);
+    if (!l.lamp || l.cone !== undefined) return this.stillPolygon(world, l, rays, wallsOnly);
     let cache = LAMP_POLYS.get(world);
     if (!cache) LAMP_POLYS.set(world, (cache = new Map()));
     const key = `${l.x}|${l.y}|${l.r}|${rays}|${wallsOnly ? 1 : 0}`;
@@ -364,6 +374,33 @@ export class Lighting {
       poly = this.visibilityPolygon(world, l, rays, wallsOnly);
       cache.set(key, poly);
     }
+    return poly;
+  }
+
+  /** Moving lights (the flashlight, a player's own glow) are cast again only
+      when they move or turn: a survivor standing still keeps last frame's
+      shape. Under a quarter pixel and a fifth of a degree counts as still. */
+  private stillPolygon(world: World, l: Light, rays: number, wallsOnly: boolean): number[] {
+    if (this.stillWorld !== world) {
+      this.stillWorld = world;
+      this.still.length = 0;
+    }
+    const angle = l.angle ?? 0;
+    for (const c of this.still) {
+      if (c.r === l.r && c.cone === l.cone && c.rays === rays && c.walls === wallsOnly &&
+        Math.abs(c.x - l.x) < 0.25 && Math.abs(c.y - l.y) < 0.25 && Math.abs(c.angle - angle) < 0.0035) {
+        c.used = this.frame;
+        return c.poly;
+      }
+    }
+    const poly = this.visibilityPolygon(world, l, rays, wallsOnly);
+    // keep the few most recently used shapes: two players' beams and glows
+    if (this.still.length >= STILL_KEEP) {
+      let old = 0;
+      for (let i = 1; i < this.still.length; i++) if (this.still[i].used < this.still[old].used) old = i;
+      this.still.splice(old, 1);
+    }
+    this.still.push({ x: l.x, y: l.y, r: l.r, angle, cone: l.cone, rays, walls: wallsOnly, poly, used: this.frame });
     return poly;
   }
 
