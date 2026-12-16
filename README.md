@@ -1,5 +1,21 @@
 # Rot & Ruin
 
+## ▶ [Play now](https://pisspotpatsy.github.io/rot-and-ruin/)
+
+**https://pisspotpatsy.github.io/rot-and-ruin/**: free, no account, no download.
+It runs in any modern browser, on a phone or a computer.
+
+**Co-op with a friend anywhere:** both of you open the link and tap
+**Online co-op**. One taps **Host a room** and reads out the 5-character code;
+the other types it under **Join a night** and taps **Join**. The host then taps
+**Start the night**. The phones link directly to each other, so it works best
+on Wi-Fi; some mobile networks block the direct link.
+
+**Install it like an app:** open the link on the phone, then *Add to Home
+Screen* (Safari's share menu, or the Chrome menu). It opens full screen in
+landscape and plays offline (co-op still needs internet).
+
+
 A top-down co-op zombie survival shooter that runs entirely in the browser. The
 street, the loot and the horde are generated at boot: no backend, no accounts, no
 tracking.
