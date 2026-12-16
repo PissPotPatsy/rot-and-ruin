@@ -73,6 +73,30 @@ export interface Searchable {
 }
 
 const CACHE = new WeakMap<World, Searchable[]>();
+/** Containers bucketed by 256 px cell, so a step looks at a handful, not all of them. */
+const GRID = new WeakMap<World, Map<number, Searchable[]>>();
+const GCELL = 256;
+
+function searchGrid(world: World): Map<number, Searchable[]> {
+  const hit = GRID.get(world);
+  if (hit) return hit;
+  const grid = new Map<number, Searchable[]>();
+  for (const s of searchables(world)) {
+    const r = s.rect;
+    const x0 = Math.floor((r.x - 60) / GCELL), x1 = Math.floor((r.x + r.w + 60) / GCELL);
+    const y0 = Math.floor((r.y - 60) / GCELL), y1 = Math.floor((r.y + r.h + 60) / GCELL);
+    for (let gy = y0; gy <= y1; gy++) {
+      for (let gx = x0; gx <= x1; gx++) {
+        const k = gy * 4096 + gx;
+        let bucket = grid.get(k);
+        if (!bucket) grid.set(k, (bucket = []));
+        bucket.push(s);
+      }
+    }
+  }
+  GRID.set(world, grid);
+  return grid;
+}
 
 /** Every searchable piece of furniture inside a street building. */
 export function searchables(world: World): Searchable[] {
@@ -130,8 +154,8 @@ function addEvent(st: SimState, e: SimEvent): void {
 
 /** Players beside furniture they have not been through yet search it. */
 export function updateSearch(st: SimState, world: World, dt: number): void {
-  const list = searchables(world);
-  if (list.length === 0) return;
+  if (searchables(world).length === 0) return;
+  const grid = searchGrid(world);
   const done = (st.searched ??= []);
   for (const p of st.players) {
     p.lootT = Math.max(0, (p.lootT ?? 0) - dt);
@@ -139,7 +163,8 @@ export function updateSearch(st: SimState, world: World, dt: number): void {
     const slow = Math.hypot(p.vx, p.vy) < 45 && p.dodgeT <= 0 && p.reloading <= 0;
     let near: Searchable | null = null;
     let nd = REACH;
-    for (const s of list) {
+    const list = grid.get(Math.floor(p.y / GCELL) * 4096 + Math.floor(p.x / GCELL));
+    if (list) for (const s of list) {
       const r = s.rect;
       if (Math.abs(r.x + r.w / 2 - p.x) > r.w / 2 + 60 || Math.abs(r.y + r.h / 2 - p.y) > r.h / 2 + 60) continue;
       if (done.includes(s.id)) continue;

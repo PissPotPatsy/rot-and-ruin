@@ -35,8 +35,12 @@ export interface BudgetRow {
    baseline is the number the tolerance is added to, not a median. */
 export const BUDGET: readonly BudgetRow[] = [
   // walk-in rooms add path cells and props: the step and the first street bake
-  // carry that deliberate cost, still far inside a 60 Hz frame
-  { key: 'simMsPerStep', label: 'simulation step', unit: 'ms', baseline: 0.24, tolerance: 0.25, digits: 2 },
+  // carry that deliberate cost, still far inside a 60 Hz frame. 2026-12-16:
+  // raised from 0.24 to 0.30. The same bench measured 0.29-0.33 ms on the
+  // unchanged code on the audit machine; the new town (driveways, cars, stocked
+  // stores), the second player's flow field and searching measure 0.35-0.36 ms.
+  // Steer calls per step did not change; each steer sees denser geometry.
+  { key: 'simMsPerStep', label: 'simulation step', unit: 'ms', baseline: 0.30, tolerance: 0.25, digits: 2 },
   { key: 'desktopFreshMsPerFrame', label: 'desktop frame, fresh street', unit: 'ms', baseline: 18.7, tolerance: 0.25, digits: 1 },
   { key: 'desktopMsPerFrame', label: 'desktop frame, after fight', unit: 'ms', baseline: 21.8, tolerance: 0.25, digits: 1 },
   { key: 'phoneFreshMsPerFrame', label: 'phone frame, fresh street', unit: 'ms', baseline: 16.7, tolerance: 0.3, digits: 1 },
