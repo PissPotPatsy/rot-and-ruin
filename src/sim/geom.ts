@@ -23,10 +23,6 @@ export const isRotated = (q: FrameRect): boolean =>
 export const localSize = (q: FrameRect): { w: number; h: number } =>
   isRotated(q) ? { w: q.rw!, h: q.rh! } : { w: q.w, h: q.h };
 
-export const centerOf = (q: BoxLike): { x: number; y: number } => ({
-  x: q.x + q.w / 2, y: q.y + q.h / 2
-});
-
 export function trigOf(q: FrameRect): { c: number; s: number } {
   const c = q.rotCos ?? Math.cos(q.angle ?? 0);
   const s = q.rotSin ?? Math.sin(q.angle ?? 0);

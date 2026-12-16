@@ -274,10 +274,3 @@ export function craft(st: SimState, slot: number, id: string, world?: World): bo
   return true;
 }
 
-/** Is this survivor beside something it can still search? */
-export function searchTarget(world: World, st: SimState, p: PlayerState): Searchable | null {
-  if (p.searchAt === undefined || p.searchAt < 0) return null;
-  if (st.searched?.includes(p.searchAt)) return null;
-  return searchables(world)[p.searchAt] ?? null;
-}
-
