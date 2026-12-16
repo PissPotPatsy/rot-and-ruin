@@ -1507,7 +1507,7 @@ const DIRS: [number, number][] = [
 let FLOW_QUEUE = new Int32Array(0);
 
 export function buildFlow(state: SimState, world: World): void {
-  const { cols, rows, solid } = world;
+  const { cols, rows } = world;
   const flow = state.flow;
   const target = state.players.findIndex((p) => p.alive);
   if (target < 0) {
@@ -1529,11 +1529,21 @@ export function buildFlow(state: SimState, world: World): void {
   // Keep the target identity correct even when the field is reused: two
   // players in the same cell still have the same valid field.
   state.flowTarget = target;
-  if (nearCell) return;
+  if (nearCell) {
+    buildFlow2(state, world, target);
+    return;
+  }
   if (perf.enabled) perf.flowBuilds++;
   flow.fill(0);
   state.flowCx = tx;
   state.flowCy = ty;
+  floodFlow(world, flow, tx, ty);
+  buildFlow2(state, world, target);
+}
+
+/** One breadth-first flood from a target cell. */
+function floodFlow(world: World, flow: Uint8Array, tx: number, ty: number): void {
+  const { cols, rows, solid } = world;
   const need = cols * rows;
   if (FLOW_QUEUE.length < need) FLOW_QUEUE = new Int32Array(need);
   const queue = FLOW_QUEUE;
@@ -1570,6 +1580,35 @@ export function buildFlow(state: SimState, world: World): void {
     }
   }
   flow[start] = 255;
+}
+
+/** Co-op: the field toward the second living survivor. Built on the same
+    cadence and with the same two-cell reuse rule as the main field. */
+function buildFlow2(state: SimState, world: World, first: number): void {
+  let second = -1;
+  for (let i = 0; i < state.players.length; i++) {
+    if (i !== first && state.players[i].alive) { second = i; break; }
+  }
+  if (second < 0) {
+    state.flow2Target = -1;
+    return;
+  }
+  const { cols, rows } = world;
+  const tx = clamp(Math.floor(state.players[second].x / world.cell), 0, cols - 1);
+  const ty = clamp(Math.floor(state.players[second].y / world.cell), 0, rows - 1);
+  let flow = state.flow2;
+  if (!flow || flow.length !== cols * rows) {
+    flow = state.flow2 = new Uint8Array(cols * rows);
+    state.flow2Cx = -1;
+    state.flow2Cy = -1;
+  }
+  state.flow2Target = second;
+  if (Math.abs(tx - (state.flow2Cx ?? -1)) <= 1 && Math.abs(ty - (state.flow2Cy ?? -1)) <= 1) return;
+  if (perf.enabled) perf.flowBuilds++;
+  flow.fill(0);
+  state.flow2Cx = tx;
+  state.flow2Cy = ty;
+  floodFlow(world, flow, tx, ty);
 }
 
 /** Direction the horde should walk from (x,y) toward the flow target. */

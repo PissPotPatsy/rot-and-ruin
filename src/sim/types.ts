@@ -634,6 +634,13 @@ export interface SimState {
   /** cell of the last flow rebuild; -1 means no field has been built */
   flowCx: number;
   flowCy: number;
+  /** co-op: a second field toward the other living survivor, so the dead
+      chasing player two follow a path to player two, not to player one.
+      Host-only like `flow`; never saved or sent. */
+  flow2?: Uint8Array;
+  flow2Target?: number;
+  flow2Cx?: number;
+  flow2Cy?: number;
   nextId: number;
   kills: number;
   /** pending level-up choices per player (weapon-ish strings: perk ids) */

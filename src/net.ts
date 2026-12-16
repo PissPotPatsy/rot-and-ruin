@@ -1,5 +1,5 @@
 import Peer, { type DataConnection } from 'peerjs';
-import type { InputState } from './core';
+import { sanitizeInput, type InputState } from './core';
 import type { SimEvent, SimState } from './sim/types';
 
 /* ============================================================
@@ -143,7 +143,7 @@ export interface GuestCallbacks {
 /** The guest draws but never steps, so the AI flow grid is host-only, and the
     seeded blood is rebuilt on the guest from the seed. */
 export function hostSnapshot(st: SimState): SimState {
-  return { ...st, flow: EMPTY_BYTES, decals: st.decals.slice(st.ambient ?? 0) };
+  return { ...st, flow: EMPTY_BYTES, flow2: undefined, decals: st.decals.slice(st.ambient ?? 0) };
 }
 
 /* ---------------- host phone ---------------- */
@@ -218,7 +218,10 @@ export class OnlineHost {
     if (m.t === 'away' && typeof m.on === 'boolean') {
       this.peerAway = m.on;
       if (!m.on) this.lastRecv = performance.now();
-    } else if (m.t === 'input' && m.input) this.cb.onInput(m.input);
+    } else if (m.t === 'input') {
+      const input = sanitizeInput(m.input);
+      if (input) this.cb.onInput(input);
+    }
     else if (m.t === 'perk' && typeof m.id === 'string') this.cb.onPerk(m.id);
     else if (m.t === 'pause' && typeof m.on === 'boolean') this.cb.onPauseRequest(m.on);
     else if (m.t === 'elevator') this.cb.onElevator();
@@ -240,13 +243,15 @@ export class OnlineHost {
   }
 
   /** The host owns the only simulation; this is the guest's whole view. */
-  sendState(st: SimState, events: SimEvent[]): void {
+  /** True when the snapshot went out; a dropped one leaves the events with
+      the caller, so they ride on the next snapshot instead of vanishing. */
+  sendState(st: SimState, events: SimEvent[]): boolean {
     const conn = this.conn;
-    if (!conn || !this.opened) return;
+    if (!conn || !this.opened) return false;
     // drop a frame rather than queue seconds of stale worlds on a slow link
     const dc = conn.dataChannel;
-    if (dc && dc.bufferedAmount > MAX_QUEUED_BYTES) return;
-    this.send({ t: 'state', st: hostSnapshot(st), events });
+    if (dc && dc.bufferedAmount > MAX_QUEUED_BYTES) return false;
+    return this.send({ t: 'state', st: hostSnapshot(st), events });
   }
 
   sendPause(on: boolean): void {

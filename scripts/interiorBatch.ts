@@ -9,6 +9,7 @@
    fresh-gore still rendered by the shipped renderer at 1440x900. */
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { DEFAULT_SETTINGS, type Settings } from '../src/core';
 import { PLAYER_R, STEP } from '../src/sim/config';
 import { createState, getWorld } from '../src/sim/state';
@@ -615,6 +616,8 @@ function renderStill(
   renderer.camX = p.x + 70;
   renderer.camY = p.y;
   for (let i = 0; i < 4; i++) renderer.render(st, world, p, settings, STEP, STEP);
+  // shots/ is ignored by git, so a fresh checkout (CI) does not have it yet
+  fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, (canvas as { toBuffer: (m: string) => Buffer }).toBuffer('image/png'));
   return renderer.zoom;
 }

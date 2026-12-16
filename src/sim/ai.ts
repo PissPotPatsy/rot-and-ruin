@@ -50,6 +50,13 @@ export const STEER_NEAR: number[] = [];
     whole world. Only the differential audit sets reference=true. */
 const REFERENCE_NEAR: number[] = [];
 
+/** The field the current enemy's chase follows. updateEnemies sets it per
+    enemy, so a co-op body chasing player two walks player two's field. Null
+    means the main field (direct callers such as the audit); NO_FLOW means
+    there is no field for this target, so steer chases directly. */
+const NO_FLOW = new Uint8Array(0);
+let steerFlow: Uint8Array | null = null;
+
 /** Output of the last separation() call. This runs for every enemy every
     step, so it writes two scalars instead of returning a fresh object. */
 let sepX = 0;
@@ -227,8 +234,8 @@ export function steer(
   dx /= dl;
   dy /= dl;
 
-  if (useFlow) {
-    const f = flowDir(world, st.flow, e.x, e.y);
+  if (useFlow && steerFlow !== NO_FLOW) {
+    const f = flowDir(world, steerFlow ?? st.flow, e.x, e.y);
     if (f) {
       dx = f.x;
       dy = f.y;
@@ -394,14 +401,19 @@ export function updateEnemies(st: SimState, world: World, dt: number): void {
 
     let p: PlayerState | null = null;
     let d = Infinity;
-    for (const q of st.players) {
+    let pi = -1;
+    for (let qi = 0; qi < st.players.length; qi++) {
+      const q = st.players[qi];
       if (!q.alive) continue;
       const dd = dist(e.x, e.y, q.x, q.y);
       if (dd < d) {
         d = dd;
         p = q;
+        pi = qi;
       }
     }
+    steerFlow = pi === st.flowTarget ? st.flow
+      : pi >= 0 && pi === st.flow2Target && st.flow2 ? st.flow2 : NO_FLOW;
     if (!p) {
       e.ai = ENEMY_AI.wander;
       steer(st, world, e, e.x + Math.cos(e.wander) * 200, e.y + Math.sin(e.wander) * 200, dt, 0.35, grid, false);
@@ -468,10 +480,32 @@ export function updateEnemies(st: SimState, world: World, dt: number): void {
     }
     if (e.ai === ENEMY_AI.feed) e.ai = ENEMY_AI.wander;
 
-    if (!hunting && d > 1500 && !e.boss) {
-      e.ai = ENEMY_AI.wander;
-      if (rngNext(st) < dt * 0.4) e.wander += rngRange(st, -1.6, 1.6);
+    // Nothing to chase: a dead lead (it reached the last place it heard or
+    // saw someone, or that place is just where it rose) used to leave the
+    // body standing on that spot for the rest of the run. Now it ambles,
+    // and the living pull it: the nearer the survivors and the later the
+    // wave, the more often a new heading points their way. It still has to
+    // see, hear or smell them before it charges.
+    const leadGone = Math.abs(e.lx - e.x) < 36 && Math.abs(e.ly - e.y) < 36;
+    if (!hunting && !e.boss && (d > 1500 || leadGone)) {
+      if (e.ai !== ENEMY_AI.wander) {
+        // just lost the trail: turn about and look before moving on
+        e.ai = ENEMY_AI.wander;
+        e.wander = e.angle + rngRange(st, -2.4, 2.4);
+      }
+      if (rngNext(st) < dt * 0.4) {
+        const pull = d > 1500 ? 0.12 : Math.min(0.7, 0.3 + st.wave * 0.04);
+        if (rngNext(st) < pull) {
+          e.wander = Math.atan2(p.y - e.y, p.x - e.x) + rngRange(st, -0.9, 0.9);
+        } else {
+          e.wander += rngRange(st, -1.6, 1.6);
+        }
+      }
       steer(st, world, e, e.x + Math.cos(e.wander) * 220, e.y + Math.sin(e.wander) * 220, dt, 0.42, grid, false);
+      // the lead is spent: carry it along, or the body steps back to the old
+      // spot next tick and dithers on its edge
+      e.lx = e.x;
+      e.ly = e.y;
       continue;
     }
 
@@ -501,7 +535,7 @@ export function updateEnemies(st: SimState, world: World, dt: number): void {
           e.x += e.vx * dt;
           e.y += e.vy * dt;
           resolveCircle(world, e);
-          if (d < e.r + p.r + 16) contact(st, e, p, 1.15, 0.7);
+          if (d < e.r + p.r + 16 && clearBite(world, e, p)) contact(st, e, p, 1.15, 0.7);
           if (e.aiT <= 0) {
             e.ai = ENEMY_AI.recover;
             e.aiT = 0.5;
@@ -699,7 +733,7 @@ export function updateEnemies(st: SimState, world: World, dt: number): void {
           e.x += e.vx * dt;
           e.y += e.vy * dt;
           resolveCircle(world, e);
-          if (d < e.r + p.r + 20) contact(st, e, p, 1.35, 0.8);
+          if (d < e.r + p.r + 20 && clearBite(world, e, p)) contact(st, e, p, 1.35, 0.8);
           if (e.aiT <= 0) {
             e.ai = ENEMY_AI.recover;
             e.aiT = 0.85;
@@ -810,6 +844,7 @@ export function updateEnemies(st: SimState, world: World, dt: number): void {
         break;
     }
   }
+  steerFlow = null;
 }
 
 /**
@@ -1151,7 +1186,9 @@ function updateBoss(
         addEvent(st, { t: 'slam', x: e.x, y: e.y, r: 210, kind: 'abomination' });
         explode(st, e.x, e.y, 205, e.dmg * 0.85, 'frag', -1, false);
         for (const q of st.players) {
-          if (dist(q.x, q.y, e.x, e.y) < 220) damagePlayer(st, q, e.dmg, e.x, e.y, 'abomination');
+          if (q.alive && dist(q.x, q.y, e.x, e.y) < 220 && hasLos(world, e, q)) {
+            damagePlayer(st, q, e.dmg, e.x, e.y, 'abomination');
+          }
         }
       } else {
         e.aiT = 0.85;
@@ -1163,10 +1200,13 @@ function updateBoss(
       e.y += e.chargeY * 470 * dt;
       resolveCircle(world, e);
       for (const q of st.players) {
-        if (dist(q.x, q.y, e.x, e.y) < e.r + q.r + 12) {
+        if (q.alive && dist(q.x, q.y, e.x, e.y) < e.r + q.r + 12) {
           damagePlayer(st, q, e.dmg * 1.2, e.x, e.y, 'abomination');
           q.x += e.chargeX * 5;
           q.y += e.chargeY * 5;
+          // the shove runs every step, invulnerable or not: without this a
+          // charge pinned against a building pushed the survivor into it
+          resolveCircle(world, q);
         }
       }
       e.chargeX *= 0.982;

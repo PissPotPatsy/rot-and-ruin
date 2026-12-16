@@ -84,6 +84,7 @@ export function townMap(): string {
   ctx.fillStyle = '#0d1210';
   ctx.fillRect(0, 0, world.w, world.h);
   renderer.terrain.draw(ctx, world, { x0: 0, y0: 0, x1: world.w, y1: world.h }, { roofs: true });
+  fs.mkdirSync('shots', { recursive: true });
   fs.writeFileSync('shots/town-map.png',
     (canvas as unknown as { toBuffer: (m: string) => Buffer }).toBuffer('image/png'));
   return 'shots/town-map.png';

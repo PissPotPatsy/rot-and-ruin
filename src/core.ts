@@ -150,6 +150,26 @@ export function emptyInput(aim = 0): InputState {
   return { mx: 0, my: 0, aim, fire: false, sprint: false, presses: 0, assist: false };
 }
 
+/** Input from the other phone, made safe for the host's sim. A bad or
+    mismatched build must not put NaN into a position: one NaN spreads to
+    every enemy that chases it and ruins the run on both phones. */
+export function sanitizeInput(raw: unknown): InputState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const num = (v: unknown, lo: number, hi: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0;
+  const aim = typeof r.aim === 'number' && Number.isFinite(r.aim) ? r.aim % (Math.PI * 2) : 0;
+  return {
+    mx: num(r.mx, -1, 1),
+    my: num(r.my, -1, 1),
+    aim,
+    fire: r.fire === true,
+    sprint: r.sprint === true,
+    presses: typeof r.presses === 'number' && Number.isFinite(r.presses) ? (r.presses >>> 0) : 0,
+    assist: r.assist === true
+  };
+}
+
 /* ============================================================
    storage — settings, meta progression, run save
    ============================================================ */

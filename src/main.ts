@@ -5,6 +5,7 @@ import { Input } from './input';
 import { Renderer } from './render/renderer';
 import { UI } from './ui';
 import { makeRoomCode, normalizeCode, OnlineGuest, OnlineHost } from './net';
+import { GuestSmoother } from './smooth';
 import { STEP, ENEMIES, WAVE_MODIFIERS } from './sim/config';
 import { restoreAmbient, createState as makeState, createHospitalState, createWalkinState, copyRunStats, getWorld, registerWorld, walkinStairSpawns } from './sim/state';
 import { genWalkinFloor, walkinSeed } from './sim/walkin';
@@ -71,6 +72,12 @@ export class Game {
   private pendingFloor: number | null = null;
   private elevatorT: ReturnType<typeof setTimeout> | null = null;
   private netT = 0;
+  /** Host events since the last snapshot went out. The host sends 15 times a
+      second but steps far more often; without this the guest only heard the
+      shots, hits and deaths of the one frame that happened to be sent. */
+  private netEvents: SimEvent[] = [];
+  /** guest only: carries bodies between the host's 15 Hz snapshots */
+  private smoother = new GuestSmoother();
 
   private last = 0;
   private acc = 0;
@@ -500,6 +507,7 @@ export class Game {
     this.audio.setEnabled(this.settings.sound);
     this.saveT = 0;
     this.netT = 0;
+    this.netEvents = [];
     this.acc = 0;
     this.growlT = 4;
     this.heartT = 0;
@@ -532,6 +540,8 @@ export class Game {
     this.world = getWorld(st.seed);
     restoreAmbient(st);
     this.state = st;
+    this.smoother.reset();
+    this.smoother.snapshot(st, null);
     if (st.over) {
       // a reconnect can arrive after the run ended; no packet still carries
       // the death/over events, so this path must sound them itself
@@ -550,6 +560,7 @@ export class Game {
     this.audio.startBed();
     this.audio.setEnabled(this.settings.sound);
     this.netT = 0;
+    this.netEvents = [];
     this.saveT = 0;
     this.acc = 0;
     this.growlT = 4;
@@ -569,7 +580,16 @@ export class Game {
     if (card) this.showLevelUp(card);
   }
 
+  /** Keep host events for the next snapshot. A slow link that drops frames
+      keeps the newest; the per-step event cap is 400, so this stays small. */
+  private queueNetEvents(events: SimEvent[]): void {
+    if (events.length === 0) return;
+    for (const e of events) this.netEvents.push(e);
+    if (this.netEvents.length > 600) this.netEvents.splice(0, this.netEvents.length - 600);
+  }
+
   private applyGuestState(st: SimState, events: SimEvent[]): void {
+    const prevDrawn = this.state;
     restoreAmbient(st);
     if (st.seed !== this.state.seed) {
       // the host walked through a hospital door or took a floor: follow the world
@@ -583,6 +603,7 @@ export class Game {
       }
     }
     this.state = st;
+    this.smoother.snapshot(st, prevDrawn);
     // the host's prompt belongs to player one; the guest shows its own zone
     const gp = st.players[1] ?? st.players[0];
     if (gp) st.hudPrompt = this.useZone(gp)?.label ?? '';
@@ -897,10 +918,13 @@ export class Game {
 
     // the guest phone only draws: the host sends it the whole world
     if (this.netHost) {
+      this.queueNetEvents(events);
       this.netT += dt;
-      if (this.netT >= 1 / 15) {
+      // a run that just ended sends at once, so the death and over events
+      // reach the guest with the final state
+      if (this.netT >= 1 / 15 || st.over) {
         this.netT = 0;
-        this.netHost.sendState(st, events);
+        if (this.netHost.sendState(st, this.netEvents)) this.netEvents = [];
       }
     }
 
@@ -974,6 +998,7 @@ export class Game {
       return;
     }
     this.ambient(dt, p);
+    this.smoother.frame(st, this.world, dt);
     this.renderer.pointerWorld = this.input.pointerWorld(this.renderer.camX, this.renderer.camY, this.renderer.zoom);
     this.renderer.render(st, this.world, p, this.settings, dt, frameDt, undefined,
       p.alive ? p : undefined);
@@ -1486,6 +1511,7 @@ export class Game {
     // the guest the new floor at once, so its camera follows without a wait
     this.remote2 = { ...this.remote2, presses: this.remote2.presses & ~PRESS.medkit };
     this.netT = 0;
+    this.netEvents = [];
     this.netHost?.sendState(st, []);
   }
 

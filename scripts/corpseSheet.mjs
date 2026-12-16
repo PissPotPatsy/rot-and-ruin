@@ -82,6 +82,7 @@ ctx.fillStyle = '#9a988c';
 ctx.font = '12px Mono, monospace';
 ctx.fillText('Corpse, dropped clothes, floor debris, blood pool, rise and chase are all driven by real step() ticks and the shipped renderer.', GAP + 4, H - 13);
 
+fs.mkdirSync('shots', { recursive: true });
 fs.writeFileSync('shots/corpse-sheet.png', canvas.toBuffer('image/png'));
 console.log(JSON.stringify({ ok: missing === 0, sheet: 'shots/corpse-sheet.png', width: W, height: H, missing }));
 if (missing > 0) process.exitCode = 1;

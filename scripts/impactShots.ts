@@ -98,6 +98,7 @@ export function impactShots(): Record<string, unknown> {
         (rr, gg, bb) => rr + gg + bb > 620) - baselineBright;
       brassPixels = countPixels(px + 15, py - 70, px + 180, py + 40,
         (rr, gg, bb) => rr > 140 && rr < 235 && gg > 100 && gg < 200 && bb > 45 && bb < 125);
+      fs.mkdirSync('shots', { recursive: true });
       fs.writeFileSync('shots/impact-fire.png', (canvas as unknown as { toBuffer: (m: string) => Buffer }).toBuffer('image/png'));
       still = i;
     }
@@ -146,6 +147,7 @@ export function impactShots(): Record<string, unknown> {
     pfx.draw(g);
     g.restore();
   }
+  fs.mkdirSync('shots', { recursive: true });
   fs.writeFileSync('shots/impact-materials.png', (plate as unknown as { toBuffer: (m: string) => Buffer }).toBuffer('image/png'));
 
   const ok = files.length > 0 && shardPixels >= 3 && brassPixels >= 2;

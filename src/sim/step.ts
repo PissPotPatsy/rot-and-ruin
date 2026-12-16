@@ -3,7 +3,7 @@ import { STEP } from './config';
 import type { PlayerInput, SimState, SimEvent, World } from './types';
 import { updateClouds, updateFlares, updateGrenades, updatePickups, updateProjectiles, stepPlayer } from './act';
 import { updateDirector, updateEnemies, updateFeeding, updateTurns } from './ai';
-import { buildFlow } from './world';
+import { buildFlow, resolveCircle } from './world';
 import { perf } from './perf';
 import { tickPhase } from './state';
 
@@ -62,6 +62,9 @@ export function step(st: SimState, world: World, inputs: PlayerInput[], dt = STE
           a.y -= ny * push;
           b.x += nx * push;
           b.y += ny * push;
+          // two survivors in a doorway must not shove one into the frame
+          resolveCircle(world, a);
+          resolveCircle(world, b);
         }
       }
     }
