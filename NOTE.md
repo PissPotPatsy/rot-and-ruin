@@ -100,6 +100,13 @@ Tests
   17 of 84 zombies and each update was 56% of its full size. A dead guest
   still gets everything, so it can watch the host.
 - Street lamps cast their shadow shapes once per town instead of every frame.
+- Touch right stick: with auto-attack on (the default) it only turns you and
+  your gun. You fire by yourself when a zombie is in front of you, in range and
+  in sight. Holding a grenade, let go of the stick to throw it. With auto-attack
+  off in Options, the stick fires as it used to. Checked in Chrome with
+  `scripts/aimstick-check.py` (no shots with nothing ahead, shots at a zombie
+  ahead, none at one behind, one grenade per release).
+- The minimap costs about 0.4 ms of JavaScript a frame on a 160-zombie night.
 
 ## Checks
 

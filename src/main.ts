@@ -6,7 +6,7 @@ import { Renderer } from './render/renderer';
 import { UI } from './ui';
 import { makeRoomCode, normalizeCode, OnlineGuest, OnlineHost } from './net';
 import { GuestSmoother } from './smooth';
-import { STEP, ENEMIES, WAVE_MODIFIERS } from './sim/config';
+import { STEP, ENEMIES, WAVE_MODIFIERS, WEAPONS } from './sim/config';
 import { restoreAmbient, createState as makeState, createHospitalState, createWalkinState, copyRunStats, getWorld, registerWorld, walkinStairSpawns } from './sim/state';
 import { genWalkinFloor, walkinSeed } from './sim/walkin';
 import { spawnEnemy } from './sim/spawn';
@@ -743,6 +743,7 @@ export class Game {
 
   private applySettings(s: Settings): void {
     this.settings = { ...s };
+    this.input.aimOnly = s.autoFire;
     saveSettings(this.settings);
     this.audio.setEnabled(this.settings.sound);
     this.audio.setVolume(this.settings.volume);
@@ -864,6 +865,8 @@ export class Game {
     const p = st.players[this.local] ?? st.players[0];
     // the sim must know the current view before it spawns this step
     this.syncSpawnRadius();
+    const inHand = p.arsenal[p.cur];
+    this.input.holdingThrown = !!inHand && !!WEAPONS[inHand.id].thrown;
     const raw1 = this.input.poll();
     this.craftBench(raw1, p);
     const aim = this.input.aim(p.x, p.y, this.renderer.camX, this.renderer.camY, this.renderer.zoom, p.angle);
@@ -1015,6 +1018,8 @@ export class Game {
   private updateGuest(dt: number, frameDt: number): void {
     const st = this.state;
     const p = st.players[1] ?? st.players[0];
+    const inHand = p.arsenal[p.cur];
+    this.input.holdingThrown = !!inHand && !!WEAPONS[inHand.id].thrown;
     const raw1 = this.input.poll();
     this.craftBench(raw1, p);
     const aim = this.input.aim(p.x, p.y, this.renderer.camX, this.renderer.camY, this.renderer.zoom, p.angle);

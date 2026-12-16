@@ -451,6 +451,13 @@ export class Input {
     return last;
   }
 
+  /** With auto-attack on, the touch aim stick only turns you; it never fires. */
+  aimOnly = true;
+  /** Set each frame by the game: the weapon in hand is a grenade. */
+  holdingThrown = false;
+  private aimWasPushed = false;
+  private throwPolls = 0;
+
   /** Build this frame's input for player one. */
   poll(): InputState {
     const k = this.keys;
@@ -477,8 +484,23 @@ export class Input {
     p1.my = clamp(my, -1, 1);
     p1.sprint = k.has('shift') || push > SPRINT_PUSH;
     p1.fire = this.mouse.down;
-    if (this.touch.enabled && this.touch.aim.active) {
-      p1.fire = Math.hypot(this.touch.aim.dx, this.touch.aim.dy) > AIM_DEAD;
+    if (this.touch.enabled) {
+      const pushed = this.touch.aim.active && Math.hypot(this.touch.aim.dx, this.touch.aim.dy) > AIM_DEAD;
+      if (!this.aimOnly) {
+        // auto-attack off: the right stick is the trigger, as before
+        p1.fire = pushed;
+      } else if (this.holdingThrown && this.aimWasPushed && !pushed) {
+        // a grenade is never thrown on its own: letting go of the stick throws
+        // it where the stick last pointed. The trigger stays down for a few
+        // polls, so a frame that runs no sim step cannot swallow the throw;
+        // the grenade's own cooldown keeps it to one.
+        this.throwPolls = 4;
+      }
+      if (this.throwPolls > 0) {
+        this.throwPolls--;
+        p1.fire = true;
+      }
+      this.aimWasPushed = pushed;
     }
     return p1;
   }
