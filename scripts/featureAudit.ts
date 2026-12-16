@@ -16,7 +16,7 @@ import { BARRICADE_HP, doorAt } from '../src/sim/barricade';
 import { emptyInput, PRESS } from '../src/core';
 import { STEP } from '../src/sim/config';
 import type { SimState, World } from '../src/sim/types';
-import { DecalSender, DecalReceiver, hostSnapshot, packSnapshot, unpackSnapshot } from '../src/net';
+import { DecalSender, DecalReceiver, hostSnapshot, packSnapshot, unpackSnapshot, INTEREST_R } from '../src/net';
 import { pack as bpPack, unpack as bpUnpack } from 'peerjs-js-binarypack';
 
 const pack = (v: unknown): ArrayBuffer => bpPack(v as never) as ArrayBuffer;
@@ -428,6 +428,56 @@ function netCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']):
   if (newBytes > oldBytes * 0.7) fail(`packed snapshots are only ${metrics.netBytesPct}% smaller`);
 }
 
+/** Split up, the guest is sent only what is around it; together, or dead, it gets everything. */
+function interestCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const world = getWorld(424242);
+  const st = createState(424242, 2);
+  const [a, b] = st.players;
+  for (const p of st.players) p.hp = p.maxHp = 1e9;
+  b.x = a.x + 2600;
+  b.y = a.y + 400;
+  st.wave = 9;
+  const inp = { ...emptyInput(0), fire: true, auto: true };
+  for (let i = 0; i < 60 * 60; i++) {
+    settle(st);
+    step(st, world, [inp, inp]);
+    st.events.length = 0;
+  }
+  const boss = spawnEnemy(st, 'abomination', a.x + 300, a.y);
+  boss.boss = true;
+  const snap = hostSnapshot(st);
+  const d = (q: { x: number; y: number }): number => Math.hypot(q.x - b.x, q.y - b.y);
+  const nearIds = st.enemies.filter((e) => d(e) < INTEREST_R).map((e) => e.id).sort();
+  const sentIds = new Set(snap.enemies.map((e) => e.id));
+  const bad: string[] = [];
+  for (const id of nearIds) if (!sentIds.has(id)) bad.push(`near zombie ${id} not sent`);
+  for (const e of snap.enemies) if (!e.boss && d(e) >= INTEREST_R) bad.push(`far zombie ${e.id} sent`);
+  if (!sentIds.has(boss.id)) bad.push('the boss was not sent');
+  if (snap.projectiles.some((q) => d(q) >= INTEREST_R)) bad.push('a far bullet was sent');
+  if (snap.players.length !== 2) bad.push('a player was left out');
+  // the sent objects are the host's own, field for field
+  for (const e of snap.enemies) if (!isDeepStrictEqual(e, st.enemies.find((q) => q.id === e.id))) bad.push(`zombie ${e.id} changed`);
+  const all = { ...snap, enemies: st.enemies, projectiles: st.projectiles, grenades: st.grenades, clouds: st.clouds };
+  const sentBytes = pack({ st: packSnapshot(snap) }).byteLength;
+  const allBytes = pack({ st: packSnapshot(all) }).byteLength;
+  metrics.interestEnemiesSent = snap.enemies.length;
+  metrics.interestEnemiesTotal = st.enemies.length;
+  metrics.interestBytesPct = Math.round((100 * sentBytes) / allBytes);
+  if (st.enemies.length < 40) bad.push(`only ${st.enemies.length} zombies: the split is not being tested`);
+  if (sentBytes > allBytes * 0.85) bad.push(`split-up snapshot only ${metrics.interestBytesPct}% of the full one`);
+  // together: everything near both goes
+  b.x = a.x + 200;
+  b.y = a.y;
+  const together = hostSnapshot(st);
+  const missedTogether = st.enemies.filter((e) => d(e) < INTEREST_R && !together.enemies.includes(e)).length;
+  if (missedTogether) bad.push(`${missedTogether} near zombies missing with the players together`);
+  // a dead guest watches the host: it gets every zombie
+  b.alive = false;
+  if (hostSnapshot(st).enemies.length !== st.enemies.length) bad.push('a dead guest did not get every zombie');
+  b.alive = true;
+  for (const m of bad) fail(`interest: ${m}`);
+}
+
 export function featureAudit(): FeatureReport {
   const failures: string[] = [];
   const metrics: FeatureReport['metrics'] = {};
@@ -437,6 +487,7 @@ export function featureAudit(): FeatureReport {
   craftCheck(fail, metrics);
   floorGunCheck(fail, metrics);
   barricadeCheck(fail, metrics);
+  interestCheck(fail, metrics);
   autoCheck(fail, metrics);
   netCheck(fail, metrics);
   return { ok: failures.length === 0, failures, metrics };
