@@ -1597,13 +1597,21 @@ function buildFlow2(state: SimState, world: World, first: number): void {
   const { cols, rows } = world;
   const tx = clamp(Math.floor(state.players[second].x / world.cell), 0, cols - 1);
   const ty = clamp(Math.floor(state.players[second].y / world.cell), 0, rows - 1);
+  state.flow2Target = second;
+  // Side by side (the usual co-op fight) the two fields are the same field:
+  // share the main one instead of flooding the grid twice.
+  if (Math.abs(tx - state.flowCx) <= 1 && Math.abs(ty - state.flowCy) <= 1) {
+    state.flow2 = state.flow;
+    state.flow2Cx = -1;
+    state.flow2Cy = -1;
+    return;
+  }
   let flow = state.flow2;
-  if (!flow || flow.length !== cols * rows) {
+  if (!flow || flow === state.flow || flow.length !== cols * rows) {
     flow = state.flow2 = new Uint8Array(cols * rows);
     state.flow2Cx = -1;
     state.flow2Cy = -1;
   }
-  state.flow2Target = second;
   if (Math.abs(tx - (state.flow2Cx ?? -1)) <= 1 && Math.abs(ty - (state.flow2Cy ?? -1)) <= 1) return;
   if (perf.enabled) perf.flowBuilds++;
   flow.fill(0);
