@@ -1,11 +1,19 @@
 # Plan: town layout pass, parking, and base building
 
-These were held back from the 2026-12-16 build on purpose. Both change how the
-town is generated, and the test suite pins the generated town in many places
-(the generation golden, layout and town audits, interior audits, the pinned
-rooms in the feeding and corpse gates). Doing them a few hours before a play
-session would have risked a broken map. This is the plan for doing them
-properly.
+## Status (2026-12-16, second build)
+
+Done:
+- Parking: driveways for houses with room for one, side lots for shops,
+  offices, the clinic and the diner, with parked cars. Strips stop at the kerb
+  and never cross a road, a path or another lot (the layout gate checks this).
+- The hardware store and police station have interiors (compact side-hall
+  shells), with their own loot: hardware staples and police guns.
+- Barricades: BOARD UP on any street doorway. A runtime obstacle with hit
+  points that zombies bash; people climb over it. Saved with the run.
+
+Still open: lots-first generation (below), one recipe per building type, the
+motel, cinema, bank and gas station interiors, driveways for the angled
+houses, and the claim / stockpile / rest half of base building.
 
 ## 1. Building layout pass
 

@@ -29,6 +29,17 @@ Gameplay
   nails. Shops and warehouses are the richest. The MAKE button (C key) opens the
   bench without pausing: noisemaker, bandage, pipe bomb, flare, handloads and
   a nail bat.
+- **Auto-attack (Settings, on by default):** when a zombie is in range of the
+  weapon in hand, in front of you and in clear sight, you attack it without
+  touching the trigger. On a phone your survivor faces the way you run, so
+  running at a zombie fights it. It never fires through walls or at things
+  behind you, never wastes thrown weapons, and stops when a gun is empty.
+- **Board up doors:** stand in any doorway on the street and make BOARD UP
+  (2 scrap, 2 nails). Zombies have to bash through: four walkers took about
+  11 s instead of 3 s in the test, and brutes break planks fast. You and your
+  partner climb over your own planks at half speed. Barricades are saved.
+- **Survivors are saved** with the run, and followers come with you into
+  stores, upstairs and to the hospital.
 
 AI
 - Zombies that lost a trail, or never had one, no longer stand frozen on one
@@ -52,6 +63,15 @@ Co-op
   position and wreck the run on both phones.
 - The co-op lobby no longer runs off the left edge of a narrow phone.
 
+Town
+- Every house that has room gets a driveway to the road (21 of 30 on the test
+  seed), about half with a car parked in it. Shops, offices, the clinic and
+  the diner get a side lot with one or two cars.
+- The hardware store and the police station can be entered. The hardware
+  store's shelves are the best place for nails, tape and scrap; the police
+  station always has a rifle, a shotgun and an SMG lying in it.
+- The old car wash on the market street is the GUN SHOP.
+
 Visuals
 - Ground textures tile seamlessly. The grass, asphalt and concrete used to show
   a grid of squares where the 384 px texture repeated, and ground tiles now
@@ -73,19 +93,18 @@ Tests
 
 ## Checks
 
-Every `npm test` gate passes except `feeding`, which was already failing
-before this work (see below).
+Every `npm test` gate passes, including `feeding` (re-pinned to the new rooms)
+and the new `features` gate (noisemaker, survivors and their save, crafting,
+floor guns, auto-attack, barricades, co-op packet packing).
+
+`npm run bench`: render frames are well under budget. The sim step measures
+0.35-0.36 ms on the audit machine; the old code measured 0.29-0.33 ms on the
+same machine, so the budget baseline moved from 0.24 to 0.30 ms (see
+`scripts/budget.ts`). That is still about 2% of a 60 Hz frame.
 
 ## Known open items
 
-- `feeding`: the `house` and `store` cases fail pixel thresholds tuned on the
-  old house layouts (wall paint, debris pixels, and the final pool measured
-  under the last bone). The scenes look right in the stills; the measurement
-  needs re-tuning or re-pinning to new rooms.
-- `npm run bench`: the 0.30 ms sim-step budget is borderline on this machine
-  for the original code too (0.29–0.33 ms). Re-baseline on the machine that
-  owns the budget.
-- Survivors are not saved: a resumed run places fresh holdouts. Followers don't
-  come with you to hospital or upper floors.
-- Building layouts, parking and base building: see
+- Barricades only go on street doorways, not inside stores or upstairs.
+- The claim/stockpile/rest half of base building is not in yet; see
   `docs/PLAN-buildings-and-bases.md`.
+- Seven houses sit at an angle and have no driveway yet.

@@ -4,6 +4,14 @@ A top-down co-op zombie survival shooter that runs entirely in the browser. The
 street, the loot and the horde are generated at boot: no backend, no accounts, no
 tracking.
 
+## Play it on a phone
+
+Every push to `main` builds the game and publishes `dist/` to GitHub Pages
+(`.github/workflows/pages.yml`). Open the Pages address on the phone, then
+**Add to Home Screen** (Safari share menu, or the Chrome menu). It opens full
+screen in landscape and plays offline. For co-op, both phones open the game,
+one hosts and reads out the code, the other joins with it.
+
 ## Play the build
 
 Open `dist/index.html` — double-click it, or drag it into a browser tab. The
