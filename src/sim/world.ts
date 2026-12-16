@@ -1763,3 +1763,20 @@ function segRectGap(ax: number, ay: number, bx: number, by: number, x: number, y
   for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) best = Math.min(best, segDist(px, py, ax, ay, bx, by));
   return best;
 }
+
+/** Street buildings with rooms, per world. */
+const ROOMED = new WeakMap<World, WorldRect[]>();
+
+/** The enterable building a point is inside (walls included), or null on the street. */
+export function buildingAt(world: World, x: number, y: number): WorldRect | null {
+  let list = ROOMED.get(world);
+  if (!list) {
+    list = world.rects.filter((b) => b.interior && b.rooms && b.rooms.length > 0);
+    ROOMED.set(world, list);
+  }
+  for (const b of list) {
+    if (x < b.x - 2 || x > b.x + b.w + 2 || y < b.y - 2 || y > b.y + b.h + 2) continue;
+    if (!isRotated(b) || insideRect(b, x, y, -2)) return b;
+  }
+  return null;
+}

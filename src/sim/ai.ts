@@ -216,10 +216,15 @@ function nearestLure(st: SimState, x: number, y: number): { x: number; y: number
   return best;
 }
 
+/** How far a screamer's scream rouses the others (was 1200). */
+const SCREAM_REACH = 600;
+
 function sense(st: SimState, world: World, e: EnemyState, p: PlayerState, d: number): boolean {
   if (perf.enabled) perf.senseCalls++;
   if (!p.alive) return false;
-  if (d < 130) return true; // close enough to smell
+  // no smell: a zombie only knows where you are by sight, by sound, or by
+  // touching you (a body that bumps into you does not lose you in smoke)
+  if (d < e.r + p.r + 10) return true;
   if (inSmoke(st, e.x, e.y, e.r)) return e.boss && d < 220;
   if (inSmoke(st, p.x, p.y)) return false;
   // a beam that daylight washes out cannot give the player away either
@@ -762,7 +767,7 @@ export function updateEnemies(st: SimState, world: World, dt: number): void {
           e.abilityCd = 11;
           addEvent(st, { t: 'scream', x: e.x, y: e.y, kind: 'screamer' });
           for (const o of st.enemies) {
-            if (dist(o.x, o.y, e.x, e.y) < 1200) {
+            if (dist(o.x, o.y, e.x, e.y) < SCREAM_REACH) {
               o.aware = Math.min(1.4, o.aware + 0.9);
               o.lx = p.x;
               o.ly = p.y;

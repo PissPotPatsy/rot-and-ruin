@@ -293,14 +293,14 @@ export function updateSurvivors(st: SimState, world: World, dt: number): void {
     if (target) {
       const a = Math.atan2(target.y - s.y, target.x - s.x);
       s.angle = a;
-      if (s.fireCd <= 0) fire(st, s, a);
+      if (s.fireCd <= 0) fire(st, s, a, world);
     } else if (moved > 0.3) {
       s.angle = Math.atan2(s.vy, s.vx);
     }
   }
 }
 
-function fire(st: SimState, s: Survivor, a: number): void {
+function fire(st: SimState, s: Survivor, a: number, world: World): void {
   const def = WEAPONS[s.weapon];
   const f = FIRE[s.weapon] ?? FIRE.pistol!;
   s.fireCd = f.cd * (0.85 + rngNext(st) * 0.3);
@@ -320,7 +320,7 @@ function fire(st: SimState, s: Survivor, a: number): void {
   }
   addEvent(st, { t: 'shot', x: s.x, y: s.y, a, weapon: s.weapon, player: -1, npc: true });
   // their shots carry too: that is how you find them, and how the horde does
-  alertNoise(st, s.x, s.y, 480);
+  alertNoise(st, s.x, s.y, 480, world);
 }
 
 

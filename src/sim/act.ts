@@ -11,7 +11,7 @@ import type {
   Crate, EnemyState, ExplodeSource, GrenadeKind, ImpactMaterial, PickupKind, PlayerInput, PlayerState, SimState, WeaponId, WeaponWall, World
 } from './types';
 import { addEvent, getWorld, nextId } from './state';
-import { blocked, resolveCircle, roomAt, type RoomAt } from './world';
+import { blocked, buildingAt, resolveCircle, roomAt, type RoomAt } from './world';
 import { clampInside, localSize } from './geom';
 import { clearFloorSpot } from './furniture';
 import { spawnEnemy } from './spawn';
@@ -257,7 +257,7 @@ function assistAim(st: SimState, p: PlayerState, on: boolean): number {
   return p.angle + clamp(angDiff(p.angle, best) * ASSIST_PULL, -ASSIST_MAX, ASSIST_MAX);
 }
 
-function fireWeapon(st: SimState, p: PlayerState, assist: boolean): void {
+function fireWeapon(st: SimState, p: PlayerState, assist: boolean, world?: World): void {
   // the trigger is held, so the weapon's own cadence has to gate it
   if (p.fireCd > 0) return;
   if (p.reloading > 0) return;
@@ -305,15 +305,31 @@ function fireWeapon(st: SimState, p: PlayerState, assist: boolean): void {
       hitIds: [], owner: p.slot, r: 3, trail: 0
     });
   }
-  alertNoise(st, p.x, p.y, def.noise * d.quiet);
+  alertNoise(st, p.x, p.y, def.noise * d.quiet, world);
   if (slot.mag <= 0) startReload(st, p);
 }
 
-export function alertNoise(st: SimState, x: number, y: number, radius: number): void {
+/** Sound that has to pass through a building's walls, doors or barricades
+    keeps this share of its reach. */
+export const SHELL_MUFFLE = 0.25;
+
+export function alertNoise(st: SimState, x: number, y: number, radius: number, world?: World): void {
   if (radius <= 0) return;
   const r2 = radius * radius;
+  // the building the noise starts in, if any; a zombie in another space only
+  // hears it through the walls, doors and planks between them
+  const home = world ? buildingAt(world, x, y) : null;
   for (const e of st.enemies) {
-    if (dist2(e.x, e.y, x, y) > r2) continue;
+    const d2 = dist2(e.x, e.y, x, y);
+    if (d2 > r2) continue;
+    if (world) {
+      const there = buildingAt(world, e.x, e.y);
+      if (there !== home) {
+        // one shell between them, or two (from inside one building into another)
+        const keep = home && there ? SHELL_MUFFLE * SHELL_MUFFLE : SHELL_MUFFLE;
+        if (d2 > r2 * keep * keep) continue;
+      }
+    }
     e.aware = Math.min(1.35, e.aware + (e.boss ? 0.6 : 0.85));
     e.lx = x;
     e.ly = y;
@@ -506,8 +522,8 @@ export function stepPlayer(st: SimState, world: World, p: PlayerState, input: Pl
   if (moved > 0.02) p.walkPhase += moved * 0.078;
 
   p.angle = input.aim;
-  if (input.fire && p.dodgeT <= 0) fireWeapon(st, p, input.assist);
-  else if (input.auto && p.dodgeT <= 0 && autoTarget(st, world, p)) fireWeapon(st, p, true);
+  if (input.fire && p.dodgeT <= 0) fireWeapon(st, p, input.assist, world);
+  else if (input.auto && p.dodgeT <= 0 && autoTarget(st, world, p)) fireWeapon(st, p, true, world);
 
   if (p.meleeT > 0.16) {
     p.vx += Math.cos(p.angle) * 26 * dt * 6;

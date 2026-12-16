@@ -3,7 +3,7 @@ import { TAU, clamp, damp, type Settings } from '../core';
 import type { TouchUI } from '../input';
 import { WEAPONS, flashlightPower } from '../sim/config';
 import type { EnemyState, Flare, Lamp, PlayerState, SimEvent, SimState, World, WorldRect } from '../sim/types';
-import { blocked } from '../sim/world';
+import { blocked, buildingAt } from '../sim/world';
 import { SEARCH_TIME, searchables } from '../sim/craft';
 import { insideRect, isRotated } from '../sim/geom';
 import { getAtlas, grainOffset, type Atlas } from './atlas';
@@ -26,21 +26,6 @@ const MAX_PIXELS = 2600000;
 /** Supersampling ceiling on touch screens; see resize(). */
 export const PHONE_DPR = 1.5;
 const DENSE_HORDE = 55;
-/** Street buildings with rooms, per world, for the "is anyone inside" test. */
-const ROOMED = new WeakMap<World, WorldRect[]>();
-function buildingAt(world: World, x: number, y: number): WorldRect | null {
-  let list = ROOMED.get(world);
-  if (!list) {
-    list = world.rects.filter((b) => b.interior && b.rooms && b.rooms.length > 0);
-    ROOMED.set(world, list);
-  }
-  for (const b of list) {
-    if (x < b.x - 2 || x > b.x + b.w + 2 || y < b.y - 2 || y > b.y + b.h + 2) continue;
-    if (!isRotated(b) || insideRect(b, x, y, -2)) return b;
-  }
-  return null;
-}
-
 /** Extra world distance beyond the screen corner before a spawn is allowed. */
 const SPAWN_MARGIN = 140;
 

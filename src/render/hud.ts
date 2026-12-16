@@ -1,4 +1,6 @@
 import { TAU, clamp } from '../core';
+/** Minimap dots refresh this often, in seconds of game time. */
+const MAP_DOT_PERIOD = 0.1;
 import { WAVE_MODIFIERS, WEAPONS, flashlightLit, xpFor } from '../sim/config';
 import type { PlayerState, SimState, WeaponWall, World } from '../sim/types';
 import type { TouchUI } from '../input';
@@ -817,6 +819,120 @@ export class Hud {
     ctx.restore();
   }
 
+  private mapDotLayer: HTMLCanvasElement | null = null;
+  private mapDotT = -1;
+  private mapDotKey = '';
+
+  private drawMapDots(
+    ctx: CanvasRenderingContext2D, L: HudLayout, st: SimState, me: PlayerState,
+    x: number, y: number, size: number, s: number
+  ): void {
+    const m = ctx.getTransform();
+    const k = Math.max(0.5, Math.hypot(m.a, m.b));
+    const px = Math.ceil((size + 8) * k);
+    const key = `${px}|${size}|${L.hidden ? L.hidden.length : 0}`;
+    if (!this.mapDotLayer) this.mapDotLayer = document.createElement('canvas');
+    const layer = this.mapDotLayer;
+    const stale = key !== this.mapDotKey || st.time < this.mapDotT || st.time - this.mapDotT >= MAP_DOT_PERIOD;
+    if (stale) {
+      if (layer.width !== px || layer.height !== px) {
+        layer.width = px;
+        layer.height = px;
+      }
+      const g = layer.getContext('2d');
+      if (g) {
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, px, px);
+        // the same drawing as before, shifted so the map's corner sits 4 px in
+        g.setTransform(k, 0, 0, k, (4 - x) * k, (4 - y) * k);
+        this.paintMapDots(g, L, st, me, x, y, s);
+      }
+      this.mapDotT = st.time;
+      this.mapDotKey = key;
+    }
+    ctx.drawImage(layer, x - 4, y - 4, size + 8, size + 8);
+  }
+
+  private paintMapDots(
+    ctx: CanvasRenderingContext2D, L: HudLayout, st: SimState, me: PlayerState,
+    x: number, y: number, s: number
+  ): void {
+    // supply caches: one colour, one fill
+    ctx.fillStyle = 'rgba(232,180,90,0.45)';
+    ctx.beginPath();
+    for (const c of st.crates) {
+      if (c.taken || hiddenAt(L.hidden, c.x, c.y, 6)) continue;
+      ctx.rect(x + c.x * s - 1, y + c.y * s - 1, 2.4, 2.4);
+    }
+    ctx.fill();
+    ctx.fillStyle = 'rgba(138,217,232,0.9)';
+    ctx.beginPath();
+    for (const w of st.weaponWalls) {
+      if (w.sold || hiddenAt(L.hidden, w.x, w.y, 14)) continue;
+      ctx.rect(x + w.x * s - 1.2, y + w.y * s - 1.2, 2.4, 2.4);
+    }
+    ctx.fill();
+    // burning flares
+    if (st.flares.length > 0) {
+      ctx.fillStyle = 'rgba(255,120,60,0.9)';
+      ctx.beginPath();
+      for (const f of st.flares) {
+        if (hiddenAt(L.hidden, f.x, f.y, 4)) continue;
+        const fx = x + f.x * s;
+        const fy = y + f.y * s;
+        ctx.moveTo(fx + 2.2, fy);
+        ctx.arc(fx, fy, 2.2, 0, TAU);
+      }
+      ctx.fill();
+    }
+    // enemies: collected per colour and size, then one fill for each of those
+    const dots = this.mapDots;
+    for (const d of dots) d.pts.length = 0;
+    for (const e of st.enemies) {
+      const dx = e.x - me.x;
+      const dy = e.y - me.y;
+      if (dx * dx + dy * dy > 2250000) continue;
+      if (hiddenAt(L.hidden, e.x, e.y, e.r)) continue;
+      const color = e.boss ? '#ff7a5a'
+        : e.kind === 'ballbag' ? '#e0a45a'
+        : e.kind === 'dog' ? '#d9a05a'
+        : e.kind === 'skitter' ? '#ff8a64'
+        : e.kind === 'screamer' ? '#e4a6d8' : 'rgba(196,85,62,0.85)';
+      const r = e.boss ? 3.4 : e.kind === 'ballbag' ? 2.8
+        : e.kind === 'dog' ? 1.3 : e.kind === 'skitter' ? 1.1 : 1.7;
+      let dot = null;
+      for (const d of dots) {
+        if (d.r === r && d.color === color) { dot = d; break; }
+      }
+      if (!dot) {
+        dot = { color, r, pts: [] };
+        dots.push(dot);
+      }
+      dot.pts.push(x + e.x * s, y + e.y * s);
+    }
+    for (const d of dots) {
+      const pts = d.pts;
+      if (pts.length === 0) continue;
+      ctx.fillStyle = d.color;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i += 2) {
+        ctx.moveTo(pts[i] + d.r, pts[i + 1]);
+        ctx.arc(pts[i], pts[i + 1], d.r, 0, TAU);
+      }
+      ctx.fill();
+    }
+    // other survivors: followers always, holdouts once their gunfight is in earshot
+    for (const sv of st.survivors ?? []) {
+      if (!sv.alive) continue;
+      const near = Math.hypot(sv.x - me.x, sv.y - me.y) < 1700;
+      if (sv.leader < 0 && !near) continue;
+      ctx.fillStyle = sv.leader >= 0 ? 'rgba(130,220,200,0.95)' : 'rgba(240,214,170,0.85)';
+      ctx.beginPath();
+      ctx.arc(x + sv.x * s, y + sv.y * s, 2, 0, TAU);
+      ctx.fill();
+    }
+  }
+
   /* ---------------- minimap ---------------- */
 
   private drawMinimap(ctx: CanvasRenderingContext2D, L: HudLayout, st: SimState, world: World, me: PlayerState): void {
@@ -897,80 +1013,10 @@ export class Hud {
     ctx.beginPath();
     ctx.rect(x, y, size, size);
     ctx.clip();
-    // supply caches: one colour, one fill
-    ctx.fillStyle = 'rgba(232,180,90,0.45)';
-    ctx.beginPath();
-    for (const c of st.crates) {
-      if (c.taken || hiddenAt(L.hidden, c.x, c.y, 6)) continue;
-      ctx.rect(x + c.x * s - 1, y + c.y * s - 1, 2.4, 2.4);
-    }
-    ctx.fill();
-    ctx.fillStyle = 'rgba(138,217,232,0.9)';
-    ctx.beginPath();
-    for (const w of st.weaponWalls) {
-      if (w.sold || hiddenAt(L.hidden, w.x, w.y, 14)) continue;
-      ctx.rect(x + w.x * s - 1.2, y + w.y * s - 1.2, 2.4, 2.4);
-    }
-    ctx.fill();
-    // burning flares
-    if (st.flares.length > 0) {
-      ctx.fillStyle = 'rgba(255,120,60,0.9)';
-      ctx.beginPath();
-      for (const f of st.flares) {
-        if (hiddenAt(L.hidden, f.x, f.y, 4)) continue;
-        const fx = x + f.x * s;
-        const fy = y + f.y * s;
-        ctx.moveTo(fx + 2.2, fy);
-        ctx.arc(fx, fy, 2.2, 0, TAU);
-      }
-      ctx.fill();
-    }
-    // enemies: collected per colour and size, then one fill for each of those
-    const dots = this.mapDots;
-    for (const d of dots) d.pts.length = 0;
-    for (const e of st.enemies) {
-      const dx = e.x - me.x;
-      const dy = e.y - me.y;
-      if (dx * dx + dy * dy > 2250000) continue;
-      if (hiddenAt(L.hidden, e.x, e.y, e.r)) continue;
-      const color = e.boss ? '#ff7a5a'
-        : e.kind === 'ballbag' ? '#e0a45a'
-        : e.kind === 'dog' ? '#d9a05a'
-        : e.kind === 'skitter' ? '#ff8a64'
-        : e.kind === 'screamer' ? '#e4a6d8' : 'rgba(196,85,62,0.85)';
-      const r = e.boss ? 3.4 : e.kind === 'ballbag' ? 2.8
-        : e.kind === 'dog' ? 1.3 : e.kind === 'skitter' ? 1.1 : 1.7;
-      let dot = null;
-      for (const d of dots) {
-        if (d.r === r && d.color === color) { dot = d; break; }
-      }
-      if (!dot) {
-        dot = { color, r, pts: [] };
-        dots.push(dot);
-      }
-      dot.pts.push(x + e.x * s, y + e.y * s);
-    }
-    for (const d of dots) {
-      const pts = d.pts;
-      if (pts.length === 0) continue;
-      ctx.fillStyle = d.color;
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i += 2) {
-        ctx.moveTo(pts[i] + d.r, pts[i + 1]);
-        ctx.arc(pts[i], pts[i + 1], d.r, 0, TAU);
-      }
-      ctx.fill();
-    }
-    // other survivors: followers always, holdouts once their gunfight is in earshot
-    for (const sv of st.survivors ?? []) {
-      if (!sv.alive) continue;
-      const near = Math.hypot(sv.x - me.x, sv.y - me.y) < 1700;
-      if (sv.leader < 0 && !near) continue;
-      ctx.fillStyle = sv.leader >= 0 ? 'rgba(130,220,200,0.95)' : 'rgba(240,214,170,0.85)';
-      ctx.beginPath();
-      ctx.arc(x + sv.x * s, y + sv.y * s, 2, 0, TAU);
-      ctx.fill();
-    }
+    /* Crates, racks, flares, zombies and other survivors change all the
+       time but a 148 px map does not need them 60 times a second: draw them
+       into their own layer ten times a second and blit it in between. */
+    this.drawMapDots(ctx, L, st, me, x, y, size, s);
     // player
     ctx.fillStyle = '#e9e4d5';
     ctx.beginPath();

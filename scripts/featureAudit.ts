@@ -6,9 +6,9 @@
 import { createState, createWalkinState, getWorld, walkinStairSpawns, registerWorld } from '../src/sim/state';
 import { step } from '../src/sim/step';
 import { spawnEnemy } from '../src/sim/spawn';
-import { choosePerk } from '../src/sim/act';
+import { alertNoise, choosePerk } from '../src/sim/act';
 import { buildRunSave, resumeRun } from '../src/sim/save';
-import { blocked } from '../src/sim/world';
+import { blocked, buildingAt } from '../src/sim/world';
 import { carryFollowers, placeSurvivors, updateSurvivors } from '../src/sim/survivors';
 import { RECIPES, canCraft, craft, searchables, SEARCH_TIME } from '../src/sim/craft';
 import { genWalkinFloor, walkinSeed } from '../src/sim/walkin';
@@ -478,6 +478,79 @@ function interestCheck(fail: (m: string) => void, metrics: FeatureReport['metric
   for (const m of bad) fail(`interest: ${m}`);
 }
 
+/** Sound through a building shell keeps a quarter of its reach; there is no smell. */
+function senseCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const world = getWorld(424242);
+  const bad: string[] = [];
+  // a house, a spot inside it, and open street outside its door side
+  const house = world.rects.find((b) => b.interior && b.use === 'house' && !b.angle && b.w > 500)!;
+  const ix = house.x + house.w / 2, iy = house.y + house.h / 2;
+  const R = 900;
+  const setup = (): SimState => {
+    const st = createState(424242, 1);
+    st.enemies.length = 0;
+    st.spawnRadius = 1e5;
+    return st;
+  };
+  // the shot goes off just inside one wall; listeners stand straight out from it
+  let src: { x: number; y: number } | null = null;
+  let near: { x: number; y: number } | null = null;
+  let mid: { x: number; y: number } | null = null;
+  for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    const ex = dx === 0 ? ix : dx < 0 ? house.x : house.x + house.w;
+    const ey = dy === 0 ? iy : dy < 0 ? house.y : house.y + house.h;
+    const sx = ex - dx * 50, sy = ey - dy * 50;
+    const n = { x: ex + dx * 90, y: ey + dy * 90 };
+    const m = { x: ex + dx * (R * 0.6), y: ey + dy * (R * 0.6) };
+    const free = (q: { x: number; y: number }): boolean => !buildingAt(world, q.x, q.y) && !blocked(world, q.x, q.y, 16);
+    if (free(n) && free(m)) { src = { x: sx, y: sy }; near = n; mid = m; break; }
+  }
+  if (!src || !near || !mid) return fail('sense: no street points around the test house');
+  const st = setup();
+  const a = spawnEnemy(st, 'shambler', near.x, near.y);
+  const b = spawnEnemy(st, 'shambler', mid.x, mid.y);
+  const inHouse = house.rooms!.map((r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 }))
+    .find((q) => Math.hypot(q.x - ix, q.y - iy) > 120 && !blocked(world, q.x, q.y, 14));
+  const c = inHouse ? spawnEnemy(st, 'shambler', inHouse.x, inHouse.y) : null;
+  for (const e of st.enemies) e.aware = 0;
+  alertNoise(st, src.x, src.y, R, world);
+  metrics.soundOutsideNear = a.aware > 0;
+  metrics.soundOutsideMid = b.aware > 0;
+  if (!(a.aware > 0)) bad.push('a zombie just outside did not hear a shot inside');
+  if (b.aware > 0) bad.push(`a zombie ${Math.round(R * 0.6)} px out heard a ${R} px shot through the walls`);
+  if (c && !(c.aware > 0)) bad.push('a zombie in the same house did not hear the shot');
+  // the same distance with no walls between them carries in full
+  const st2 = setup();
+  // the same street, no walls between: a shot at the far point reaches the near one
+  const e2 = spawnEnemy(st2, 'shambler', near.x, near.y);
+  e2.aware = 0;
+  alertNoise(st2, mid.x, mid.y, R, world);
+  if (!(e2.aware > 0)) bad.push('open-street sound no longer carries');
+  // no smell: a zombie 100 px away behind a wall does not know where you are
+  const st3 = setup();
+  const pl = st3.players[0];
+  pl.x = ix;
+  pl.y = iy;
+  pl.hp = pl.maxHp = 1e9;
+  const wall = world.rects.find((r) => r.kind === 'wall' && r.w > 120 && r.h < 30 &&
+    r.x < ix + 400 && r.x > ix - 600 && Math.abs(r.y - iy) < 500);
+  if (wall) {
+    pl.x = wall.x + wall.w / 2;
+    pl.y = wall.y - 40;
+    const e = spawnEnemy(st3, 'shambler', pl.x, wall.y + wall.h + 40);
+    e.aware = 0;
+    e.speed = 0;
+    for (let i = 0; i < 60; i++) {
+      settle(st3);
+      step(st3, world, [emptyInput(0)]);
+      st3.events.length = 0;
+    }
+    metrics.smellThroughWall = e.aware > 0.6;
+    if (e.aware > 0.6) bad.push('a zombie behind a wall still smelled the player');
+  }
+  for (const m of bad) fail(`sense: ${m}`);
+}
+
 export function featureAudit(): FeatureReport {
   const failures: string[] = [];
   const metrics: FeatureReport['metrics'] = {};
@@ -488,6 +561,7 @@ export function featureAudit(): FeatureReport {
   floorGunCheck(fail, metrics);
   barricadeCheck(fail, metrics);
   interestCheck(fail, metrics);
+  senseCheck(fail, metrics);
   autoCheck(fail, metrics);
   netCheck(fail, metrics);
   return { ok: failures.length === 0, failures, metrics };
