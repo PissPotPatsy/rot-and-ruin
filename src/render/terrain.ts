@@ -28,6 +28,12 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
 // how far a shape can spill past its own box (shadows, outlines, canopies)
 const BLEED = 48;
 
+/** The seed of one chunk's ground scatter, shared by every chunk that paints it. */
+function chunkSeed(cx: number, cy: number): number {
+  return (Math.imul(cx + 7, 374761393) ^ Math.imul(cy + 3, 668265263)) >>> 0;
+}
+
+
 /** Farthest paint of a blood stamp: stretched main pool plus its satellites. */
 function decalReach(r: number, smear: number): number {
   return r * (smear * 1.25 + 1.65);
@@ -66,31 +72,23 @@ export class Terrain {
     g.fillRect(ox, oy, CHUNK, CHUNK);
 
     // dirt shoulders between blocks and roads
-    const rand = mulberry32((Math.imul(cx + 7, 374761393) ^ Math.imul(cy + 3, 668265263)) >>> 0);
+    const rand = mulberry32(chunkSeed(cx, cy));
 
     /* ---- roads ---- */
     this.drawRoads(g, world, ox, oy);
 
-    /* ---- wet patches and dirt ---- */
-    for (let i = 0; i < 14; i++) {
-      const x = ox + rand() * CHUNK;
-      const y = oy + rand() * CHUNK;
-      const r = 18 + rand() * 52;
-      const wet = rand() < 0.42;
-      if (wet) {
-        const grad = g.createRadialGradient(x, y, 0, x, y, r);
-        grad.addColorStop(0, 'rgba(30,42,44,0.32)');
-        grad.addColorStop(0.7, 'rgba(20,28,30,0.20)');
-        grad.addColorStop(1, 'rgba(20,28,30,0)');
-        g.fillStyle = grad;
-      } else {
-        g.fillStyle = A.patterns.dirt!;
-        g.globalAlpha = 0.16 + rand() * 0.16;
+    /* ---- wet patches and dirt ----
+       A patch reaches up to 70px past its centre, so one near a chunk edge
+       spills into the neighbour. Each chunk used to draw only its own
+       patches, which cut every spilling patch off in a straight line along
+       the 512px grid: the street showed its seams as faint squares. Now a
+       chunk paints its neighbours' patches too, from the same seeds. */
+    for (let ny = -1; ny <= 1; ny++) {
+      for (let nx = -1; nx <= 1; nx++) {
+        const own = nx === 0 && ny === 0;
+        const r2 = own ? rand : mulberry32(chunkSeed(cx + nx, cy + ny));
+        this.paintPatches(g, r2, (cx + nx) * CHUNK, (cy + ny) * CHUNK, ox, oy);
       }
-      g.beginPath();
-      g.ellipse(x, y, r, r * (0.35 + rand() * 0.45), rand() * TAU, 0, TAU);
-      g.fill();
-      g.globalAlpha = 1;
     }
 
     /* ---- detail scatter: tufts, stones, litter, cracks ---- */
@@ -184,6 +182,40 @@ export class Terrain {
     this.bakeStreet(g, world, cx, cy);
 
     return c;
+  }
+
+  /** One chunk's wet patches and dirt, drawn from its own seed. Consumes the
+      generator exactly as the old inline loop did, so the owning chunk's
+      later scatter is unchanged. Patches that cannot reach the chunk being
+      baked (bx, by) are skipped after their draws are taken. */
+  private paintPatches(
+    g: CanvasRenderingContext2D, rand: () => number, px: number, py: number, bx: number, by: number
+  ): void {
+    const A = this.atlas;
+    for (let i = 0; i < 14; i++) {
+      const x = px + rand() * CHUNK;
+      const y = py + rand() * CHUNK;
+      const r = 18 + rand() * 52;
+      const wet = rand() < 0.42;
+      const alpha = wet ? 1 : 0.16 + rand() * 0.16;
+      const ry = r * (0.35 + rand() * 0.45);
+      const rot = rand() * TAU;
+      if (x + r < bx || x - r > bx + CHUNK || y + r < by || y - r > by + CHUNK) continue;
+      if (wet) {
+        const grad = g.createRadialGradient(x, y, 0, x, y, r);
+        grad.addColorStop(0, 'rgba(30,42,44,0.32)');
+        grad.addColorStop(0.7, 'rgba(20,28,30,0.20)');
+        grad.addColorStop(1, 'rgba(20,28,30,0)');
+        g.fillStyle = grad;
+      } else {
+        g.fillStyle = A.patterns.dirt!;
+        g.globalAlpha = alpha;
+      }
+      g.beginPath();
+      g.ellipse(x, y, r, ry, rot, 0, TAU);
+      g.fill();
+      g.globalAlpha = 1;
+    }
   }
 
   /** The town's roads are polylines: a bypass, radial avenues, a diagonal
@@ -329,6 +361,8 @@ export class Terrain {
     const cy0 = Math.floor(view.y0 / CHUNK);
     const cx1 = Math.floor(view.x1 / CHUNK);
     const cy1 = Math.floor(view.y1 / CHUNK);
+    const scale = Math.abs(ctx.getTransform().a) || 1;
+    const seam = 1 / scale;
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
         if (cx < 0 || cy < 0) continue;
@@ -352,8 +386,11 @@ export class Terrain {
         const sw = Math.min(CHUNK, view.x1 - ox) - sx;
         const sh = Math.min(CHUNK, view.y1 - oy) - sy;
         if (sw <= 0 || sh <= 0) continue;
-        if (sx === 0 && sy === 0 && sw === CHUNK && sh === CHUNK) ctx.drawImage(c, ox, oy);
-        else ctx.drawImage(c, sx, sy, sw, sh, ox + sx, oy + sy, sw, sh);
+        // At a fractional zoom a chunk's last column covers only part of a
+        // screen pixel, the next chunk covers the rest, and the dark clear
+        // colour bleeds through between them: a faint grid of seams. Stretch
+        // each blit by one screen pixel so the next chunk lands on paint.
+        ctx.drawImage(c, sx, sy, sw, sh, ox + sx, oy + sy, sw + seam, sh + seam);
       }
     }
     if (opts?.roofs) {

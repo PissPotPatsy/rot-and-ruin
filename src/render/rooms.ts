@@ -26,6 +26,8 @@ export interface RoomView {
   rotSin?: number;
   /** The walk-in house that owns this room, when it is on the street floor. */
   house?: WorldRect;
+  /** The street building that owns this room (houses, shops, clinics...). */
+  building?: WorldRect;
 }
 
 /** A closed house roof: drawn whole while every room is unseen, or clipped to
@@ -74,7 +76,8 @@ export function roomScene(world: World): RoomScene {
           x: r.x, y: r.y, w: r.w, h: r.h, name: r.style.toUpperCase(),
           angle: r.angle, rw: r.rw, rh: r.rh,
           rotCos: r.angle ? Math.cos(r.angle) : undefined, rotSin: r.angle ? Math.sin(r.angle) : undefined,
-          house: b.use === 'house' ? b : undefined
+          house: b.use === 'house' ? b : undefined,
+          building: b
         });
       }
     }

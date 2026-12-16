@@ -515,9 +515,13 @@ function makeView(st: SimState, world: World, p: SimState['players'][number], ca
     renderer.zoom = cam.zoom;
     renderer.shake = 0;
   };
+  // Street buildings now stay shut to anyone outside them, so the proof
+  // looks through a witness standing where the survivor first opened the
+  // room. The survivor itself still walks away to clear feeding range.
+  const witness = { ...p, x: p.x, y: p.y, alive: true };
   const render = (): void => {
     setCamera();
-    renderer.render(st, world, p, settings, STEP, STEP);
+    renderer.render(st, world, p, settings, STEP, STEP, [witness]);
   };
   render();
   return {

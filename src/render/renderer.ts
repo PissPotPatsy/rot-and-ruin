@@ -22,6 +22,21 @@ import {
 const MAX_PIXELS = 2600000;
 /** Above this many enemies on screen, only the nearest few keep the full rig. */
 const DENSE_HORDE = 55;
+/** Street buildings with rooms, per world, for the "is anyone inside" test. */
+const ROOMED = new WeakMap<World, WorldRect[]>();
+function buildingAt(world: World, x: number, y: number): WorldRect | null {
+  let list = ROOMED.get(world);
+  if (!list) {
+    list = world.rects.filter((b) => b.interior && b.rooms && b.rooms.length > 0);
+    ROOMED.set(world, list);
+  }
+  for (const b of list) {
+    if (x < b.x - 2 || x > b.x + b.w + 2 || y < b.y - 2 || y > b.y + b.h + 2) continue;
+    if (!isRotated(b) || insideRect(b, x, y, -2)) return b;
+  }
+  return null;
+}
+
 /** Extra world distance beyond the screen corner before a spawn is allowed. */
 const SPAWN_MARGIN = 140;
 
@@ -101,6 +116,8 @@ export class Renderer {
   private visibleRooms: RoomView[] = [];
   private coverRooms: RoomView[] = [];
   private houseRoofs: HouseRoofCover[] = [];
+  /** street buildings a local survivor stands in this frame */
+  private insideBuildings = new Set<WorldRect>();
   private houseGroups = new Map<WorldRect, { building: WorldRect; closed: RoomView[]; open: boolean }>();
   private flash: FlashLight[] = [];
   private lightBuf: Light[] = [];
@@ -631,10 +648,25 @@ export class Renderer {
     covers.length = 0;
     roofs.length = 0;
     groups.clear();
+    // On the street a building is shut to anyone outside it: no peeking
+    // through a door or window, and no room stays open after you leave.
+    // Inside, rooms open as you see into them, and stay open until you go.
+    const street = world.style !== 'hospital' && world.style !== 'walkin';
+    const inside = this.insideBuildings;
+    inside.clear();
+    if (street) {
+      // a downed survivor still sees the room it fell in
+      for (const eye of eyes) {
+        const b = buildingAt(world, eye.x, eye.y);
+        if (b) inside.add(b);
+      }
+    }
     for (let i = 0; i < scene.rooms.length; i++) {
       const room = scene.rooms[i];
       let isOpen = false;
-      if (eyes.length > 0) {
+      if (street && room.building && !inside.has(room.building)) {
+        seen.delete(i);
+      } else if (eyes.length > 0) {
         if (seen.has(i)) {
           isOpen = true;
         } else {

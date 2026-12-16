@@ -36,155 +36,166 @@ function grainNoise(g: CanvasRenderingContext2D, size: number, count: number, ra
   }
 }
 
-function grassTile(): HTMLCanvasElement {
-  const S = 384;
+
+/** A repeating ground tile with no seams. Each generator scatters blobs,
+    blades and cracks at random points; whatever crossed an edge used to be
+    cut off there, so the repeat showed every 384px as a faint square across
+    the whole town. The detail is drawn onto a 3x3 canvas around the tile,
+    then every spilled part is folded back in from the opposite edge. */
+function seamless(S: number, bg: string, draw: (g: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const c = canvas(S, S);
   const g = c.getContext('2d')!;
-  const rand = mulberry32(0x51ee);
-  g.fillStyle = '#2b3a25';
+  g.fillStyle = bg;
   g.fillRect(0, 0, S, S);
-  // broad damp patches
-  for (let i = 0; i < 90; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const r = 18 + rand() * 62;
-    const t = rand();
-    g.fillStyle = t < 0.45
-      ? `rgba(${38 + rand() * 14 | 0},${52 + rand() * 18 | 0},${28 + rand() * 10 | 0},${0.25 + rand() * 0.3})`
-      : `rgba(${24 + rand() * 8 | 0},${34 + rand() * 10 | 0},${18 + rand() * 6 | 0},${0.3 + rand() * 0.3})`;
-    g.beginPath();
-    g.ellipse(x, y, r, r * (0.5 + rand() * 0.55), rand() * TAU, 0, TAU);
-    g.fill();
+  const big = canvas(S * 3, S * 3);
+  const bg2 = big.getContext('2d')!;
+  bg2.translate(S, S);
+  draw(bg2);
+  for (let oy = -1; oy <= 1; oy++) {
+    for (let ox = -1; ox <= 1; ox++) {
+      g.drawImage(big, (ox - 1) * S, (oy - 1) * S);
+    }
   }
-  // dry straw and blades
-  for (let i = 0; i < 2600; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const h = 2 + rand() * 5;
-    const lean = (rand() - 0.5) * 3;
-    const t = rand();
-    g.strokeStyle = t < 0.35
-      ? `rgba(${96 + rand() * 40 | 0},${104 + rand() * 34 | 0},${62 + rand() * 20 | 0},${0.18 + rand() * 0.22})`
-      : t < 0.75
-        ? `rgba(${46 + rand() * 20 | 0},${62 + rand() * 22 | 0},${34 + rand() * 12 | 0},${0.35 + rand() * 0.3})`
-        : `rgba(10,16,9,${0.3 + rand() * 0.3})`;
-    g.lineWidth = 0.9 + rand() * 0.7;
-    g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + lean, y - h);
-    g.stroke();
-  }
-  grainNoise(g, S, 1500, rand, 0.05);
   return c;
+}
+
+function grassTile(): HTMLCanvasElement {
+  const S = 384;
+  const rand = mulberry32(0x51ee);
+  return seamless(S, '#2b3a25', (g) => {
+    // broad damp patches
+    for (let i = 0; i < 90; i++) {
+      const x = rand() * S;
+      const y = rand() * S;
+      const r = 18 + rand() * 62;
+      const t = rand();
+      g.fillStyle = t < 0.45
+        ? `rgba(${38 + rand() * 14 | 0},${52 + rand() * 18 | 0},${28 + rand() * 10 | 0},${0.25 + rand() * 0.3})`
+        : `rgba(${24 + rand() * 8 | 0},${34 + rand() * 10 | 0},${18 + rand() * 6 | 0},${0.3 + rand() * 0.3})`;
+      g.beginPath();
+      g.ellipse(x, y, r, r * (0.5 + rand() * 0.55), rand() * TAU, 0, TAU);
+      g.fill();
+    }
+    // dry straw and blades
+    for (let i = 0; i < 2600; i++) {
+      const x = rand() * S;
+      const y = rand() * S;
+      const h = 2 + rand() * 5;
+      const lean = (rand() - 0.5) * 3;
+      const t = rand();
+      g.strokeStyle = t < 0.35
+        ? `rgba(${96 + rand() * 40 | 0},${104 + rand() * 34 | 0},${62 + rand() * 20 | 0},${0.18 + rand() * 0.22})`
+        : t < 0.75
+          ? `rgba(${46 + rand() * 20 | 0},${62 + rand() * 22 | 0},${34 + rand() * 12 | 0},${0.35 + rand() * 0.3})`
+          : `rgba(10,16,9,${0.3 + rand() * 0.3})`;
+      g.lineWidth = 0.9 + rand() * 0.7;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + lean, y - h);
+      g.stroke();
+    }
+    grainNoise(g, S, 1500, rand, 0.05);
+  });
 }
 
 function asphaltTile(): HTMLCanvasElement {
   const S = 384;
-  const c = canvas(S, S);
-  const g = c.getContext('2d')!;
   const rand = mulberry32(0xa5fa);
-  g.fillStyle = '#232629';
-  g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 260; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const r = 8 + rand() * 40;
-    g.fillStyle = rand() < 0.5
-      ? `rgba(30,33,34,${0.25 + rand() * 0.35})`
-      : `rgba(14,16,17,${0.2 + rand() * 0.35})`;
-    g.beginPath();
-    g.ellipse(x, y, r, r * (0.6 + rand() * 0.5), rand() * TAU, 0, TAU);
-    g.fill();
-  }
-  // aggregate
-  for (let i = 0; i < 5000; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const v = rand();
-    g.fillStyle = v < 0.5
-      ? `rgba(${110 + rand() * 50 | 0},${112 + rand() * 46 | 0},${108 + rand() * 40 | 0},${0.08 + rand() * 0.14})`
-      : `rgba(6,7,8,${0.2 + rand() * 0.3})`;
-    g.fillRect(x, y, 1 + rand() * 1.6, 1 + rand() * 1.6);
-  }
-  // cracks
-  for (let i = 0; i < 9; i++) {
-    let x = rand() * S;
-    let y = rand() * S;
-    let a = rand() * TAU;
-    g.strokeStyle = `rgba(8,9,10,${0.5 + rand() * 0.4})`;
-    g.lineWidth = 0.8 + rand() * 1.4;
-    g.beginPath();
-    g.moveTo(x, y);
-    for (let k = 0; k < 9; k++) {
-      a += (rand() - 0.5) * 1.1;
-      x += Math.cos(a) * (7 + rand() * 16);
-      y += Math.sin(a) * (7 + rand() * 16);
-      g.lineTo(x, y);
+  return seamless(S, '#232629', (g) => {
+    for (let i = 0; i < 260; i++) {
+      const x = rand() * S;
+      const y = rand() * S;
+      const r = 8 + rand() * 40;
+      g.fillStyle = rand() < 0.5
+        ? `rgba(30,33,34,${0.25 + rand() * 0.35})`
+        : `rgba(14,16,17,${0.2 + rand() * 0.35})`;
+      g.beginPath();
+      g.ellipse(x, y, r, r * (0.6 + rand() * 0.5), rand() * TAU, 0, TAU);
+      g.fill();
     }
-    g.stroke();
-  }
-  grainNoise(g, S, 1800, rand, 0.035);
-  return c;
+    // aggregate
+    for (let i = 0; i < 5000; i++) {
+      const x = rand() * S;
+      const y = rand() * S;
+      const v = rand();
+      g.fillStyle = v < 0.5
+        ? `rgba(${110 + rand() * 50 | 0},${112 + rand() * 46 | 0},${108 + rand() * 40 | 0},${0.08 + rand() * 0.14})`
+        : `rgba(6,7,8,${0.2 + rand() * 0.3})`;
+      g.fillRect(x, y, 1 + rand() * 1.6, 1 + rand() * 1.6);
+    }
+    // cracks
+    for (let i = 0; i < 9; i++) {
+      let x = rand() * S;
+      let y = rand() * S;
+      let a = rand() * TAU;
+      g.strokeStyle = `rgba(8,9,10,${0.5 + rand() * 0.4})`;
+      g.lineWidth = 0.8 + rand() * 1.4;
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let k = 0; k < 9; k++) {
+        a += (rand() - 0.5) * 1.1;
+        x += Math.cos(a) * (7 + rand() * 16);
+        y += Math.sin(a) * (7 + rand() * 16);
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    grainNoise(g, S, 1800, rand, 0.035);
+  });
 }
 
 function concreteTile(): HTMLCanvasElement {
   const S = 384;
-  const c = canvas(S, S);
-  const g = c.getContext('2d')!;
   const rand = mulberry32(0xc0ac);
-  g.fillStyle = '#36393b';
-  g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 140; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const r = 10 + rand() * 50;
-    g.fillStyle = rand() < 0.5
-      ? `rgba(46,48,46,${0.2 + rand() * 0.3})`
-      : `rgba(20,22,21,${0.2 + rand() * 0.3})`;
+  return seamless(S, '#36393b', (g) => {
+    for (let i = 0; i < 140; i++) {
+      const x = rand() * S;
+      const y = rand() * S;
+      const r = 10 + rand() * 50;
+      g.fillStyle = rand() < 0.5
+        ? `rgba(46,48,46,${0.2 + rand() * 0.3})`
+        : `rgba(20,22,21,${0.2 + rand() * 0.3})`;
+      g.beginPath();
+      g.ellipse(x, y, r, r * 0.7, rand() * TAU, 0, TAU);
+      g.fill();
+    }
+    grainNoise(g, S, 2600, rand, 0.035);
+    // expansion joints
+    g.strokeStyle = 'rgba(12,14,13,0.55)';
+    g.lineWidth = 2;
     g.beginPath();
-    g.ellipse(x, y, r, r * 0.7, rand() * TAU, 0, TAU);
-    g.fill();
-  }
-  grainNoise(g, S, 2600, rand, 0.035);
-  // expansion joints
-  g.strokeStyle = 'rgba(12,14,13,0.55)';
-  g.lineWidth = 2;
-  g.beginPath();
-  g.moveTo(0, S / 2);
-  g.lineTo(S, S / 2);
-  g.stroke();
-  g.beginPath();
-  g.moveTo(S / 2, 0);
-  g.lineTo(S / 2, S);
-  g.stroke();
-  return c;
+    g.moveTo(0, S / 2);
+    g.lineTo(S, S / 2);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(S / 2, 0);
+    g.lineTo(S / 2, S);
+    g.stroke();
+  });
 }
 
 function dirtTile(): HTMLCanvasElement {
   const S = 384;
-  const c = canvas(S, S);
-  const g = c.getContext('2d')!;
   const rand = mulberry32(0xd1a7);
-  g.fillStyle = '#332c1e';
-  g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 180; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    const r = 6 + rand() * 44;
-    g.fillStyle = rand() < 0.5
-      ? `rgba(${54 + rand() * 20 | 0},${46 + rand() * 16 | 0},${30 + rand() * 10 | 0},${0.2 + rand() * 0.3})`
-      : `rgba(${26 + rand() * 10 | 0},${22 + rand() * 8 | 0},${14 + rand() * 6 | 0},${0.25 + rand() * 0.3})`;
-    g.beginPath();
-    g.ellipse(x, y, r, r * 0.6, rand() * TAU, 0, TAU);
-    g.fill();
-  }
-  for (let i = 0; i < 900; i++) {
-    const x = rand() * S;
-    const y = rand() * S;
-    g.fillStyle = `rgba(${80 + rand() * 40 | 0},${72 + rand() * 30 | 0},${52 + rand() * 20 | 0},${0.12 + rand() * 0.25})`;
-    g.fillRect(x, y, 1 + rand() * 2, 1 + rand() * 2);
-  }
-  return c;
+  return seamless(S, '#332c1e', (g) => {
+    for (let i = 0; i < 180; i++) {
+      const x = rand() * S;
+      const y = rand() * S;
+      const r = 6 + rand() * 44;
+      g.fillStyle = rand() < 0.5
+        ? `rgba(${54 + rand() * 20 | 0},${46 + rand() * 16 | 0},${30 + rand() * 10 | 0},${0.2 + rand() * 0.3})`
+        : `rgba(${26 + rand() * 10 | 0},${22 + rand() * 8 | 0},${14 + rand() * 6 | 0},${0.25 + rand() * 0.3})`;
+      g.beginPath();
+      g.ellipse(x, y, r, r * 0.6, rand() * TAU, 0, TAU);
+      g.fill();
+    }
+    for (let i = 0; i < 900; i++) {
+      const x = rand() * S;
+      const y = rand() * S;
+      g.fillStyle = `rgba(${80 + rand() * 40 | 0},${72 + rand() * 30 | 0},${52 + rand() * 20 | 0},${0.12 + rand() * 0.25})`;
+      g.fillRect(x, y, 1 + rand() * 2, 1 + rand() * 2);
+    }
+  });
 }
 
 function radial(size: number, stops: [number, string][]): HTMLCanvasElement {
