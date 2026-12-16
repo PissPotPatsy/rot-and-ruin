@@ -6,6 +6,7 @@ import { updateDirector, updateEnemies, updateFeeding, updateTurns } from './ai'
 import { buildFlow, resolveCircle } from './world';
 import { perf } from './perf';
 import { tickPhase } from './state';
+import { placeSurvivors, updateSurvivors } from './survivors';
 
 const FLOW_INTERVAL = 0.22;
 
@@ -70,8 +71,14 @@ export function step(st: SimState, world: World, inputs: PlayerInput[], dt = STE
     }
   }
 
+  // the street's holdouts are placed on the first step of a street run
+  if (st.survivors === undefined && world.style !== 'hospital' && world.style !== 'walkin') {
+    placeSurvivors(st, world);
+  }
+
   const aiStart = perf.timing ? performance.now() : 0;
   updateEnemies(st, world, dt);
+  updateSurvivors(st, world, dt);
   updateFeeding(st, world, dt);
   updateTurns(st, dt);
   if (perf.timing) perf.aiMs += performance.now() - aiStart;

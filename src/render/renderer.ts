@@ -229,7 +229,8 @@ export class Renderer {
       } else if (e.t === 'slam') {
         this.addShake(5);
       } else if (e.t === 'shot') {
-        if (e.weapon === 'shotgun') this.addShake(2.6);
+        if (e.npc) { /* someone else's gun does not shake your camera */ }
+        else if (e.weapon === 'shotgun') this.addShake(2.6);
         else if (e.weapon === 'rifle') this.addShake(1.1);
         else if (e.weapon === 'pistol') this.addShake(0.7);
       } else if (e.t === 'hit') {
@@ -362,6 +363,11 @@ export class Renderer {
       if (!p.alive) continue;
       this.actorBuf.push({ y: p.y, e: null, p });
     }
+    // other survivors share the player's body rig (it reads only pose fields)
+    for (const s of st.survivors ?? []) {
+      if (!s.alive || !this.inView(v, s.x, s.y, 60)) continue;
+      this.actorBuf.push({ y: s.y, e: null, p: s as unknown as PlayerState });
+    }
     this.actorBuf.sort((a, b) => a.y - b.y);
     let enemiesInView = 0;
     for (const a of this.actorBuf) if (a.e) enemiesInView++;
@@ -474,6 +480,7 @@ export class Renderer {
         if (isDetailed(a.e) && paints(a.e)) drawEnemy(ctx, a.e, this.time, true);
       } else if (a.p) drawPlayer(ctx, a.p, this.time);
     }
+    this.drawSurvivorTags(ctx, st, v);
 
     /* --- projectiles --- */
     this.drawProjectiles(ctx, st);
@@ -740,6 +747,48 @@ export class Renderer {
   }
 
   /** Room names and floor markings painted on the floor, under the actors. */
+  /** A survivor's jacket colour, name and health. Drawn before the ceilings,
+      so a holdout in a closed room stays a sound, not a name on the roof. */
+  private drawSurvivorTags(ctx: CanvasRenderingContext2D, st: SimState, v: View): void {
+    const list = st.survivors;
+    if (!list || list.length === 0) return;
+    const LOOKS = ['#c46a3a', '#3a7ac4', '#b8a23a', '#9a4ab0'];
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 9px ui-monospace, Menlo, Consolas, monospace';
+    for (const s of list) {
+      if (!s.alive || !this.inView(v, s.x, s.y, 60)) continue;
+      // a coloured vest over the borrowed body, so a survivor never reads as a player
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.angle);
+      ctx.fillStyle = LOOKS[s.look % LOOKS.length];
+      ctx.globalAlpha = 0.82;
+      ctx.beginPath();
+      ctx.ellipse(-2, 0, 7.5, 10.5, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      const following = s.leader >= 0;
+      const y = s.y - 30;
+      const label = following ? s.name : s.name + ' · HOLDING OUT';
+      const w = ctx.measureText(label).width + 10;
+      ctx.fillStyle = 'rgba(6,9,8,0.7)';
+      ctx.fillRect(s.x - w / 2, y - 7, w, 13);
+      ctx.fillStyle = following ? 'rgba(150,220,200,0.95)' : 'rgba(240,214,170,0.9)';
+      ctx.fillText(label, s.x, y);
+      // health
+      const f = Math.max(0, s.hp / s.maxHp);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(s.x - 16, y + 7, 32, 3);
+      ctx.fillStyle = f > 0.5 ? '#7fc47a' : f > 0.25 ? '#e0b04a' : '#d0543c';
+      ctx.fillRect(s.x - 16, y + 7, 32 * f, 3);
+    }
+    ctx.restore();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+
   private drawWorldLabels(ctx: CanvasRenderingContext2D, world: World, v: View): void {
     const labels = world.labels;
     if (!labels || labels.length === 0) return;

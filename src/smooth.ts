@@ -25,6 +25,7 @@ export class GuestSmoother {
   private enemies = new Map<number, Base>();
   private players: (Base | null)[] = [];
   private shots = new Map<number, { x: number; y: number; px: number; py: number }>();
+  private mates = new Map<number, Base>();
   private age = 0;
   private seed = -1;
 
@@ -51,6 +52,12 @@ export class GuestSmoother {
 
     this.shots.clear();
     for (const s of st.projectiles) this.shots.set(s.id, { x: s.x, y: s.y, px: s.px, py: s.py });
+
+    const nextMates = new Map<number, Base>();
+    const drawnMates = new Map<number, { x: number; y: number }>();
+    if (same && prev) for (const m of prev.survivors ?? []) drawnMates.set(m.id, m);
+    for (const m of st.survivors ?? []) nextMates.set(m.id, offsetFrom(m.x, m.y, drawnMates.get(m.id)));
+    this.mates = nextMates;
   }
 
   /** Move the drawn copy for this frame. */
@@ -79,6 +86,15 @@ export class GuestSmoother {
       p.y = b.y + p.vy * t + b.oy;
       resolveCircle(world, p);
     }
+    for (const m of st.survivors ?? []) {
+      const b = this.mates.get(m.id);
+      if (!b || !m.alive) continue;
+      b.ox *= fade;
+      b.oy *= fade;
+      m.x = b.x + m.vx * t + b.ox;
+      m.y = b.y + m.vy * t + b.oy;
+      resolveCircle(world, m);
+    }
     for (const s of st.projectiles) {
       const b = this.shots.get(s.id);
       if (!b) continue;
@@ -95,6 +111,7 @@ export class GuestSmoother {
     this.enemies.clear();
     this.players = [];
     this.shots.clear();
+    this.mates.clear();
     this.seed = -1;
     this.age = 0;
   }

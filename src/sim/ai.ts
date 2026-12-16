@@ -6,6 +6,7 @@ import { spawnEnemy } from './spawn';
 import { addEvent, nextId } from './state';
 import { ENEMY_AI } from './lifecycle';
 import { perf } from './perf';
+import { hurtSurvivor, nearestSurvivor } from './survivors';
 import { blocked, blockedIn, flowDir, nearbyObstacles, resolveCircle, resolveCircleIn, roomAt, type RoomAt } from './world';
 import { clampInside, cornersOf, frameGap, insideRect, isRotated, trigOf } from './geom';
 import { clearFloorSpot, clothingSurface, placeGarment } from './furniture';
@@ -458,6 +459,27 @@ export function updateEnemies(st: SimState, world: World, dt: number): void {
       e.ai = ENEMY_AI.wander;
       steer(st, world, e, e.x + Math.cos(e.wander) * 200, e.y + Math.sin(e.wander) * 200, dt, 0.35, grid, false);
       continue;
+    }
+
+    // another survivor nearer than any player is the meal the body goes for
+    if (st.survivors && st.survivors.length > 0) {
+      const sv = nearestSurvivor(st, e.x, e.y, Math.min(d, 380));
+      if (sv) {
+        e.aware = Math.max(e.aware, 0.7);
+        e.lx = sv.x;
+        e.ly = sv.y;
+        if (e.ai !== ENEMY_AI.chase) {
+          e.ai = ENEMY_AI.chase;
+          e.aiT = 0;
+        }
+        steer(st, world, e, sv.x, sv.y, dt, 1, grid, false);
+        if (dist(e.x, e.y, sv.x, sv.y) < e.r + sv.r + 6 && e.atkCd <= 0) {
+          e.atkCd = 0.9;
+          addEvent(st, { t: 'attack', x: e.x, y: e.y, kind: e.kind });
+          hurtSurvivor(st, world, sv, e.dmg * (e.boss ? 1 : 0.8), e.x, e.y);
+        }
+        continue;
+      }
     }
 
     if (sense(st, world, e, p, d)) {

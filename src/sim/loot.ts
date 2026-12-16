@@ -65,7 +65,7 @@ export function placeLoot(st: SimState, world: World, nextId: () => number): voi
     items.forEach((it, i) => {
       st.weaponWalls.push({
         id: nextId(), x: room.x + step * (i + 1), y: room.y + 16,
-        nx: 0, ny: 1, angle: 0, weapon: it.weapon, price: it.price, sold: false,
+        nx: 0, ny: 1, angle: 0, weapon: it.weapon, price: it.price, sold: false, shop: true,
         ...(it.stock ? { stock: it.stock } : {})
       });
     });

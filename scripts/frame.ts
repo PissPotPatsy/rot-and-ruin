@@ -3512,15 +3512,40 @@ export function localCoopCheck(): boolean {
   return both.pending.length === 0 && !both.paused;
 }
 
+/** The gun shop: four guns and two shelves inside one shop, guns sell once,
+    shelves sell again and again, and nothing is charged when the bag is full. */
+function gunShopCheck(st: SimState): boolean {
+  const racks = st.weaponWalls.filter((w) => w.shop);
+  if (racks.length !== 6) return false;
+  const guns = racks.filter((w) => !w.stock);
+  if (guns.length !== 4 || new Set(guns.map((w) => w.weapon)).size !== 4) return false;
+  const ammo = racks.find((w) => w.stock === 'ammo');
+  const lure = racks.find((w) => w.stock === 'lure');
+  if (!ammo || !lure) return false;
+  const one = createState(st.seed, 1);
+  const q = one.players[0];
+  const shelf = one.weaponWalls.find((w) => w.stock === 'lure')!;
+  q.cash = shelf.price * 10;
+  const before = q.lures ?? 0;
+  for (let i = 0; i < 6; i++) buyWallWeapon(one, q, shelf);
+  // the bag holds four: two bought, then the shelf stops charging
+  if ((q.lures ?? 0) !== 4 || q.cash !== shelf.price * (10 - (4 - before))) return false;
+  if (shelf.sold) return false;
+  return true;
+}
+
 /** Wall shops: five racks on building walls, cash from kills, one-time buys. */
 export function wallShopCheck(): boolean {
   const st = createState(31337, 1);
   const world = getWorld(31337);
-  if (st.weaponWalls.length < 5) return false;
+  // the gun shop's racks stand inside the shop; this gate is the outside walls
+  const outside = st.weaponWalls.filter((w) => !w.shop);
+  if (outside.length < 5) return false;
+  if (!gunShopCheck(st)) return false;
   // the gun curve is deliberate: 30 base kills per tier, and no boss skip
-  const smg = st.weaponWalls.find((w) => w.weapon === 'smg');
-  const shotgun = st.weaponWalls.find((w) => w.weapon === 'shotgun');
-  const rifle = st.weaponWalls.find((w) => w.weapon === 'rifle');
+  const smg = outside.find((w) => w.weapon === 'smg');
+  const shotgun = outside.find((w) => w.weapon === 'shotgun');
+  const rifle = outside.find((w) => w.weapon === 'rifle');
   if (!smg || !shotgun || !rifle) return false;
   const cashStep = ENEMIES.shambler.cash;
   if (smg.price !== cashStep * 30) return false;
@@ -3528,15 +3553,15 @@ export function wallShopCheck(): boolean {
   if (rifle.price - shotgun.price !== cashStep * 30) return false;
   if (ENEMIES.abomination.cash >= rifle.price) return false;
   // every rack sells a different weapon from a fresh state
-  for (let i = 0; i < st.weaponWalls.length; i++) {
+  for (let i = 0; i < outside.length; i++) {
     const one = createState(31337, 1);
     const q = one.players[0];
-    const w = one.weaponWalls[i];
+    const w = one.weaponWalls.filter((x) => !x.shop)[i];
     q.cash = w.price;
     if (!buyWallWeapon(one, q, w)) return false;
     if (!q.arsenal.some((a) => a.id === w.weapon)) return false;
   }
-  for (const w of st.weaponWalls) {
+  for (const w of outside) {
     const px = w.x + w.nx * 46;
     const py = w.y + w.ny * 46;
     if (blocked(world, px, py, 18)) return false;
@@ -3562,7 +3587,7 @@ export function wallShopCheck(): boolean {
     if (!onWall) return false;
   }
   const p = st.players[0];
-  const wall = st.weaponWalls[0];
+  const wall = outside[0];
   p.cash = 0;
   if (buyWallWeapon(st, p, wall)) return false;
   if (wall.sold) return false;

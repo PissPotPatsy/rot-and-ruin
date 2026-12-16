@@ -588,7 +588,7 @@ export function killEnemy(st: SimState, e: EnemyState, owner: number): void {
 /* A person the horde killed indoors leaves the same kind of site as a corpse,
    plus real debris. All of it is clamped into the room that contains the kill,
    so a body at a doorway cannot paint the street or the next room. */
-function spillVictimAftermath(
+export function spillVictimAftermath(
   st: SimState, p: PlayerState, world: World, originRoom: RoomAt | null = null
 ): void {
   const room = originRoom ?? roomAt(world, p.x, p.y);

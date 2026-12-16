@@ -74,6 +74,8 @@ export class Game {
   private netT = 0;
   /** beat clock for beeping noisemakers */
   private lureT = 0;
+  /** each survivor's last known leader, for the join and loss toasts */
+  private survivorSeen = new Map<number, number>();
   /** Host events since the last snapshot went out. The host sends 15 times a
       second but steps far more often; without this the guest only heard the
       shots, hits and deaths of the one frame that happened to be sent. */
@@ -191,7 +193,7 @@ export class Game {
     Object.assign(g, {
       audio, state, world, coop,
       growlT: 999, heartT: 0, breathT: 0, stepT: 999, step2T: 0, doorT: 0, indoor: false, zone: 'street',
-      enemyStates: new Map(), stateCueT: 0, smoother: new GuestSmoother(), netEvents: [], lureT: 0
+      enemyStates: new Map(), stateCueT: 0, smoother: new GuestSmoother(), netEvents: [], lureT: 0, survivorSeen: new Map()
     });
     return g;
   }
@@ -1051,11 +1053,22 @@ export class Game {
       const surface = floorAt(this.world, p.x, p.y);
       this.audio.playDirect(`step:${surface}`, 0, indoors, speed > 280);
     }
+    // a holdout that just joined, or a follower that just fell, gets a line
+    for (const s of st.survivors ?? []) {
+      const was = this.survivorSeen.get(s.id);
+      const now = s.alive ? s.leader : -2;
+      if (was !== undefined && was !== now) {
+        if (was === -1 && now >= 0) this.ui.toast(`${s.name} joins ${now === this.local ? 'you' : 'your partner'}`);
+        else if (now === -2 && was >= 0) this.ui.toast(`${s.name} is down`);
+      }
+      this.survivorSeen.set(s.id, now);
+    }
+
     // Beeping noisemakers: twice a second, panned and faded by distance.
     this.lureT -= dt;
     if (this.lureT <= 0) {
       this.lureT = 0.5;
-      for (const f of st.flares) {
+      for (const f of st.flares ?? []) {
         if (!f.lure || f.life <= 0) continue;
         const dx = f.x - p.x;
         const dy = f.y - p.y;

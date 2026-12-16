@@ -223,6 +223,45 @@ export interface WeaponWall {
   sold: boolean;
   /** a gun-shop shelf: sells this again and again instead of one gun */
   stock?: 'ammo' | 'lure';
+  /** inside the gun shop, not bolted to an outside wall */
+  shop?: boolean;
+}
+
+/** Another survivor out in the dead town. A holdout fights from where it is
+    until a player reaches it; then it follows that player and fights beside
+    them. The horde hunts survivors too, and a dead one gets up again. */
+export interface Survivor {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+  weapon: WeaponId;
+  fireCd: number;
+  /** player slot it follows, or -1 while it is still holding out alone */
+  leader: number;
+  homeX: number;
+  homeY: number;
+  alive: boolean;
+  /** fields the player sprite reads */
+  walkPhase: number;
+  recoil: number;
+  invuln: number;
+  dodgeT: number;
+  dodgeDir: number;
+  meleeT: number;
+  /** seconds to the next zombies sent at a holdout */
+  siegeT?: number;
+  /** the gun the borrowed body rig draws in its hands */
+  arsenal: WeaponSlot[];
+  cur: number;
+  /** look of the body: jacket and hair tint */
+  look: number;
 }
 
 /** A gun left on a floor somewhere in town: walk over it to take it. */
@@ -260,7 +299,7 @@ export interface BarrelState {
 export type PlayerInput = InputState;
 
 export type SimEvent =
-  | { t: 'shot'; x: number; y: number; a: number; weapon: WeaponId; player: number }
+  | { t: 'shot'; x: number; y: number; a: number; weapon: WeaponId; player: number; npc?: boolean }
   | { t: 'dry' }
   | { t: 'reload'; player: number }
   | { t: 'reloaded' }
@@ -635,6 +674,8 @@ export interface SimState {
   weaponWalls: WeaponWall[];
   /** guns lying in rooms around town; absent in older snapshots */
   floorWeapons?: FloorWeapon[];
+  /** other survivors in town; absent in older snapshots */
+  survivors?: Survivor[];
   decals: Decal[];
   /** bodies left by the horde; the living stop to feed on them */
   remains: Remain[];

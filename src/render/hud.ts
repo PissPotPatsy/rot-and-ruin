@@ -961,6 +961,16 @@ export class Hud {
       }
       ctx.fill();
     }
+    // other survivors: followers always, holdouts once their gunfight is in earshot
+    for (const sv of st.survivors ?? []) {
+      if (!sv.alive) continue;
+      const near = Math.hypot(sv.x - me.x, sv.y - me.y) < 1700;
+      if (sv.leader < 0 && !near) continue;
+      ctx.fillStyle = sv.leader >= 0 ? 'rgba(130,220,200,0.95)' : 'rgba(240,214,170,0.85)';
+      ctx.beginPath();
+      ctx.arc(x + sv.x * s, y + sv.y * s, 2, 0, TAU);
+      ctx.fill();
+    }
     // player
     ctx.fillStyle = '#e9e4d5';
     ctx.beginPath();
