@@ -102,6 +102,14 @@ export const PLAN: Record<BuildingType, RoomStyle[]> = {
   warehouse: ['warehouse', 'storage', 'office', 'break', 'bath']
 };
 
+/** Small tagged shells on the bypass strip that open up with a compact
+    program of their own: the hardware store is a sales floor and a stock
+    room, the police station a front desk, an office and a lock-up store. */
+export const TAG_PLAN: Record<string, RoomStyle[]> = {
+  hardware: ['shop', 'stock'],
+  police: ['reception', 'office', 'storage']
+};
+
 /** The plan for a one-storey shop has no stairwell. */
 export const PLAN_NO_STAIRS: Record<BuildingType, RoomStyle[]> = {
   ...PLAN,
@@ -238,7 +246,7 @@ export function carveBuildingInteriors(
   // diner stay closed shells. The car wash has a 650px-deep lot, so it carves.
   const buildings = world.rects.filter((r) => r.kind === 'building' &&
     !r.landmark && r.tag !== 'hospital' && !r.interior &&
-    (r.use === 'house' || !r.tag || r.tag === 'carwash'));
+    (r.use === 'house' || !r.tag || r.tag === 'carwash' || TAG_PLAN[r.tag] !== undefined));
   for (const b of buildings) {
     // a previous apron pass may have removed this marker; never carve a ghost
     if (!world.rects.includes(b)) continue;
@@ -286,7 +294,8 @@ export function carveBuildingInteriors(
     const wantsStairs = opts.stairs === true || (opts.stairs === undefined &&
       TWO_STOREY_TYPES.includes(type) &&
       (type !== 'shop' || hash2(b.x, b.y, 11) < 0.74) && b.w >= 620 && b.h >= 560);
-    const plan = opts.styles ?? (wantsStairs ? PLAN[type] : PLAN_NO_STAIRS[type]);
+    const plan = opts.styles ?? (b.tag ? TAG_PLAN[b.tag] : undefined) ??
+      (wantsStairs ? PLAN[type] : PLAN_NO_STAIRS[type]);
     const styles = plan.filter((s) => wantsStairs || s !== 'stairwell');
     // Keep the front door inside one room bay. A door centred on the room
     // divide opens across two rooms and eats the only clear wall in both.
@@ -304,7 +313,11 @@ export function carveBuildingInteriors(
     // every other trade keeps a full 200px service hall.
     const houseSide = b.doorSide === 1 || b.doorSide === 3;
     const houseSpan = houseSide ? b.h : b.w;
-    const hallW = b.tag === 'carwash' ? 280
+    // a compact tagged shell: the front room takes half the floor along the
+    // door wall, the back rooms stack beside it at full depth
+    const compact = !!(b.tag && TAG_PLAN[b.tag]);
+    const hallW = compact ? Math.round((b.w - T * 2) * 0.56)
+      : b.tag === 'carwash' ? 280
       : type === 'house' && houseSpan < 580
         ? Math.max(houseSide ? 140 : 132, Math.round(houseSpan * 0.27))
       : 200;
@@ -418,8 +431,8 @@ export function carveBuildingInteriors(
     // Only working shop/diner floors get the service hall. A house keeps its
     // original cross-hall plan, so its living room is not split into a narrow
     // slice and the stairwell still has room for a real flight.
-    const vertical = doorSide !== 1 && doorSide !== 3;
-    const sideHall = sideHallPlan && vertical;
+    const vertical = compact || (doorSide !== 1 && doorSide !== 3);
+    const sideHall = compact || (sideHallPlan && vertical);
     doorAt = doorAtFor(doorSide);
     const sideStyles = styles.slice(1);
     // Small houses take a 2/3 split: living and kitchen share the top row, so

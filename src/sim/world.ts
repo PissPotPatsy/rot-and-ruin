@@ -356,7 +356,7 @@ const TOWN_BUILDINGS: TownSpec[] = [
   { x: 4050, y: 6500, w: 800, h: 200, tag: 'station', landmark: 'station', doorSide: 0, label: 'RAIL STATION' },
   // the garage and the station forecourt take the 810px depth the car wash
   // needs for its shop floor and stock/back room
-  { x: 3990, y: 5400, w: 810, h: 400, use: 'shop', tag: 'carwash', doorSide: 0, label: 'CAR WASH' },
+  { x: 3990, y: 5400, w: 810, h: 400, use: 'shop', tag: 'carwash', doorSide: 0, label: 'GUN SHOP' },
   // garages and service sheds: solid utility buildings, the way a real town
   // keeps its depots, buses and plows out of the shopfront row
   { x: 4100, y: 1600, w: 300, h: 180, tag: 'garage', label: 'BUS GARAGE' },

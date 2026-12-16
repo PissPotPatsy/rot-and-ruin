@@ -3,7 +3,6 @@ import type { TouchUI } from '../input';
 import { WEAPONS, flashlightPower } from '../sim/config';
 import type { EnemyState, Flare, Lamp, PlayerState, SimEvent, SimState, World, WorldRect } from '../sim/types';
 import { blocked } from '../sim/world';
-import { gunShop } from '../sim/loot';
 import { SEARCH_TIME, searchables } from '../sim/craft';
 import { insideRect, isRotated } from '../sim/geom';
 import { getAtlas, grainOffset, type Atlas } from './atlas';
@@ -24,17 +23,6 @@ import {
 const MAX_PIXELS = 2600000;
 /** Above this many enemies on screen, only the nearest few keep the full rig. */
 const DENSE_HORDE = 55;
-/** The gun shop of each street world, found once. */
-const GUN_SHOP = new WeakMap<World, WorldRect | null>();
-function gunShopOf(world: World): WorldRect | null {
-  let s = GUN_SHOP.get(world);
-  if (s === undefined) {
-    s = gunShop(world);
-    GUN_SHOP.set(world, s);
-  }
-  return s;
-}
-
 /** Street buildings with rooms, per world, for the "is anyone inside" test. */
 const ROOMED = new WeakMap<World, WorldRect[]>();
 function buildingAt(world: World, x: number, y: number): WorldRect | null {
@@ -864,25 +852,6 @@ export class Renderer {
         ctx.fillText(l.text, 0, 0);
         ctx.restore();
       } else ctx.fillText(l.text, l.x, l.y);
-    }
-    // the gun shop is chosen at run start, so its sign is painted here
-    if (world.style !== 'hospital' && world.style !== 'walkin') {
-      const shop = gunShopOf(world);
-      if (shop) {
-        const sx = shop.x + shop.w / 2;
-        // under the building: the car wash name already sits above it
-        const sy = shop.y + shop.h + 28;
-        if (sx > v.x0 - 200 && sx < v.x1 + 200 && sy > v.y0 - 60 && sy < v.y1 + 60) {
-          ctx.font = '800 22px ui-monospace, Menlo, Consolas, monospace';
-          ctx.fillStyle = 'rgba(6,8,7,0.6)';
-          ctx.fillRect(sx - 92, sy - 16, 184, 32);
-          ctx.strokeStyle = 'rgba(214,72,56,0.8)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(sx - 92, sy - 16, 184, 32);
-          ctx.fillStyle = 'rgba(240,214,170,0.92)';
-          ctx.fillText('GUN SHOP', sx, sy + 1);
-        }
-      }
     }
     ctx.restore();
     ctx.textAlign = 'left';

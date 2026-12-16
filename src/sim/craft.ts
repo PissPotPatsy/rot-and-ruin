@@ -56,6 +56,9 @@ const HOLDS: Record<string, Partial<Record<Mat, number>>> = {
   monitor: { parts: 3 }
 };
 
+/** Every shelf and crate in the hardware store holds the bench's staples. */
+const HARDWARE_HOLDS: Partial<Record<Mat, number>> = { nails: 4, tape: 4, scrap: 3, parts: 2, chem: 1 };
+
 /** One container a survivor can go through. */
 export interface Searchable {
   /** index into this list, stable for the world */
@@ -63,6 +66,8 @@ export interface Searchable {
   rect: WorldRect;
   /** shops and warehouses are stocked: more in each search */
   rich: boolean;
+  /** the hardware store: the best of everything a bench needs */
+  hardware?: boolean;
 }
 
 const CACHE = new WeakMap<World, Searchable[]>();
@@ -80,7 +85,11 @@ export function searchables(world: World): Searchable[] {
       const cy = q.y + q.h / 2;
       const home = buildings.find((b) => cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h);
       if (!home) continue;
-      out.push({ id: out.length, rect: q, rich: home.use === 'shop' || home.use === 'warehouse' });
+      out.push({
+        id: out.length, rect: q,
+        rich: home.use === 'shop' || home.use === 'warehouse',
+        hardware: home.tag === 'hardware' || undefined
+      });
     }
   }
   CACHE.set(world, out);
@@ -157,14 +166,15 @@ function lootFrom(st: SimState, p: PlayerState, s: Searchable): void {
   // each container's contents come from the seed and its own id, so a
   // search never moves the fight's random stream
   const rand = mulberry32((Math.imul(st.seed, 2654435761) ^ Math.imul(s.id + 1, 40503)) >>> 0);
-  const holds = HOLDS[s.rect.kind] ?? {};
+  const holds = s.hardware ? HARDWARE_HOLDS : HOLDS[s.rect.kind] ?? {};
   const kinds = Object.keys(holds) as Mat[];
   let total = 0;
   for (const k of kinds) total += holds[k]!;
   const mats = (p.mats ??= {});
   const got: Partial<Record<Mat, number>> = {};
   // an empty drawer now and then, more from a stocked shop
-  const n = rand() < 0.15 ? 0 : (s.rich ? 2 : 1) + (rand() < 0.45 ? 1 : 0);
+  const n = s.hardware ? 3 + (rand() < 0.5 ? 1 : 0)
+    : rand() < 0.15 ? 0 : (s.rich ? 2 : 1) + (rand() < 0.45 ? 1 : 0);
   for (let i = 0; i < n; i++) {
     let r = rand() * total;
     let pick = kinds[0];

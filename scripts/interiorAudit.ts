@@ -40,6 +40,19 @@ const SEEDS = [60606, 424242, 7, 9090, 2026, 1337, 1678387664, 11, 22, 33, 44];
 const HOSPITAL_BASES = [727272, 1337, 2024];
 
 /** A real home or workplace, independent of the generator's PLAN table. */
+/** Compact tagged shells with a program of their own, written out here so a
+    change to the game's table cannot shrink the expectation with it. */
+const GROUND_BY_TAG: Record<string, RoomStyle[]> = {
+  hardware: ['shop', 'stock'],
+  police: ['reception', 'office', 'storage']
+};
+
+/** Scopes of the compact shells: their lots sit at x 7190 on the bypass strip. */
+const COMPACT_AT = ['at 7190,2130', 'at 7190,3420'];
+function compactScope(scope: string): boolean {
+  return COMPACT_AT.some((k) => scope.includes(k));
+}
+
 const GROUND_BASE: Record<BuildingType, RoomStyle[]> = {
   house: ['entry', 'living', 'kitchen', 'bedroom', 'bedroom', 'bath'],
   shop: ['shop', 'stock', 'break', 'bath'],
@@ -553,6 +566,15 @@ export function interiorAudit(): InteriorAuditResult {
     label: string,
     group: string
   ): void => {
+    // A compact tagged shell's rooms are a third the size of a high-street
+    // shop's: they must still hold every role piece, and one piece per
+    // 7000px of floor, instead of the big-room baselines.
+    const compact = compactScope(scope);
+    const roomTotal = (room: RoomRef): number => {
+      if (!compact) return totalTable[room.kind] ?? 3;
+      const sz = localSize(room);
+      return Math.min(totalTable[room.kind] ?? 3, Math.max(4, Math.ceil((sz.w * sz.h) / 7000)));
+    };
     const allFurniture = world.rects.filter((q) => INTERIOR_FURNITURE.has(q.kind) &&
       overlap(q, bounds, 0));
     const roomFurniture = roomList.map((room) => furnitureIn(world, room));
@@ -567,7 +589,9 @@ export function interiorAudit(): InteriorAuditResult {
       rooms++;
       roles.add(room.kind);
       const inRoom = roomFurniture[roomIndex];
-      noteFurnish(group, room.kind, inRoom);
+      // the compact shells keep their own rule and stay out of the big-trade
+      // statistics their small rooms would otherwise drag down
+      if (!compact) noteFurnish(group, room.kind, inRoom);
       // Every piece whose rectangle touches this room must fit inside it.
       for (const q of allFurniture) {
         if (!overlap(q, room, 0)) continue;
@@ -586,7 +610,7 @@ export function interiorAudit(): InteriorAuditResult {
           }
         }
       }
-      const total = totalTable[room.kind] ?? 3;
+      const total = roomTotal(room);
       if (inRoom.length < total) {
         fail('unfurnished', `${scope} ${room.kind}`,
           `only ${inRoom.length} pieces in ${localSize(room).w | 0}x${localSize(room).h | 0}, need ${total}`);
@@ -615,13 +639,13 @@ export function interiorAudit(): InteriorAuditResult {
     const inRooms = roomFurniture.reduce((n, list) => n + list.length, 0);
     const required = roomList.reduce((n, r) =>
       n + (minTable[r.kind] ?? []).reduce((m, [, count]) => m + count, 0), 0);
-    const minPieces = roomList.reduce((n, r) => n + (totalTable[r.kind] ?? 3), 0);
+    const minPieces = roomList.reduce((n, r) => n + roomTotal(r), 0);
     const emptyRooms = roomFurniture.filter((list) => list.length === 0).length;
     const underRooms = roomList.filter((r, i) => {
       const got = roomFurniture[i];
       const need = minTable[r.kind] ?? [];
       const starved = need.some(([kind, count]) => got.filter((q) => q.kind === kind).length < count);
-      return starved || got.length < (totalTable[r.kind] ?? 3);
+      return starved || got.length < roomTotal(r);
     }).length;
     const row: InteriorCoverage = {
       interior: label,
@@ -935,9 +959,10 @@ export function interiorAudit(): InteriorAuditResult {
       }
       seenGround.add(type);
       structureTypes.add(`${type} ground`);
+      const base = (b.tag && GROUND_BY_TAG[b.tag]) || GROUND_BASE[type];
       const groundExpected = b.rooms.some((r) => r.style === 'stairwell')
-        ? [...GROUND_BASE[type], 'stairwell']
-        : GROUND_BASE[type];
+        ? [...base, 'stairwell']
+        : base;
       const groundScope = `${type} ground seed ${seed} at ${b.x | 0},${b.y | 0}`;
       checkSet(b.rooms.map((r) => r.style), groundExpected, groundScope);
       const groundRooms: RoomRef[] = b.rooms.map((r) => ({
