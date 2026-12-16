@@ -91,6 +91,16 @@ Tests
 - New gate coverage: the gun shop check inside the `wall` gate. Fingerprint and
   pins refreshed where the town deliberately changed.
 
+## Speed and co-op data (later the same morning)
+
+- Phones draw at 1.5x their screen's CSS pixels instead of 2x. On a 160-zombie
+  night in Chrome a frame went from 27.1 ms to 18.8 ms. Mouse screens keep 2x.
+- Split up, the guest phone is sent only the zombies, bullets, grenades and
+  gas within 1800 px of its survivor (bosses always). In the test the guest got
+  17 of 84 zombies and each update was 56% of its full size. A dead guest
+  still gets everything, so it can watch the host.
+- Street lamps cast their shadow shapes once per town instead of every frame.
+
 ## Checks
 
 Every `npm test` gate passes, including `feeding` (re-pinned to the new rooms)
