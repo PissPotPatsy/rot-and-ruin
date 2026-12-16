@@ -138,6 +138,9 @@ function tracePool(g: CanvasRenderingContext2D, l: { x: number; y: number }, pts
   }
 }
 
+/** Cast shapes of fixed lamps, per town. */
+const LAMP_POLYS = new WeakMap<World, Map<string, number[]>>();
+
 export class Lighting {
   private layer: HTMLCanvasElement;
   private g: CanvasRenderingContext2D;
@@ -234,7 +237,7 @@ export class Lighting {
       // Furniture does not shadow it, and walls still keep rooms separate.
       const wallOnly = !!l.ceiling && !l.ambient;
       const roomPoly = wallOnly ? ceilingRoomCached(world, l.x, l.y) : null;
-      const poly = l.ambient ? [] : roomPoly ?? this.visibilityPolygon(world, l, rays, wallOnly);
+      const poly = l.ambient ? [] : roomPoly ?? this.lampPolygon(world, l, rays, wallOnly);
       this.pools.push({ poly, walls: wallOnly ? poly : [], direct: !!roomPoly });
     }
 
@@ -347,6 +350,23 @@ export class Lighting {
   /** Exposed for the headless cone check: the exact polygon the beam uses.
       `wallsOnly` drops furniture and props from the cast, so a lamp's fill
       can soften a chair's shadow without shining through the room wall. */
+  /** A fixed lamp's shadow shape depends only on the town and the lamp, so it
+      is cast once and reused; anything that moves (the flashlight, a flare,
+      a muzzle flash) is cast fresh every frame. */
+  private lampPolygon(world: World, l: Light, rays: number, wallsOnly: boolean): number[] {
+    if (!l.lamp || l.cone !== undefined) return this.visibilityPolygon(world, l, rays, wallsOnly);
+    let cache = LAMP_POLYS.get(world);
+    if (!cache) LAMP_POLYS.set(world, (cache = new Map()));
+    const key = `${l.x}|${l.y}|${l.r}|${rays}|${wallsOnly ? 1 : 0}`;
+    let poly = cache.get(key);
+    if (!poly) {
+      if (cache.size > 600) cache.clear();
+      poly = this.visibilityPolygon(world, l, rays, wallsOnly);
+      cache.set(key, poly);
+    }
+    return poly;
+  }
+
   visibilityPolygon(world: World, l: Light, rays: number, wallsOnly = false): number[] {
     SEG_CACHE.length = 0;
     ANG_CACHE.length = 0;
