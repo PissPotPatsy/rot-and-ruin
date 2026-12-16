@@ -15,6 +15,8 @@ const HOST_PREFIX = 'rotruin-';
 const MAX_QUEUED_BYTES = 256 * 1024;
 /** The guest never steps the sim, so its copy of the flow grid is empty. */
 const EMPTY_BYTES = new Uint8Array(0);
+/** snapshots between full blood lists (15 a second: one full list a second) */
+const DECAL_FULL_EVERY = 15;
 /** A ping every second; four silent seconds closes a link that never reported dead. */
 const BEAT_MS = 1000;
 const STALL_MS = 4000;
@@ -149,6 +151,160 @@ export function hostSnapshot(st: SimState): SimState {
   return { ...st, flow: EMPTY_BYTES, flow2: undefined, decals: st.decals.slice(st.ambient ?? 0) };
 }
 
+/* ---------------- wire packing ----------------
+   A late-game snapshot carries ~150 enemies, and binary serialisation writes
+   every key name of every object: more than half of each enemy was its own
+   field names. Lists whose objects all share one key set travel as columns
+   (the keys once, then a row of values per object). Everything else is sent
+   untouched. The guest unpacks before anything reads the state. */
+
+interface Packed { __cols: string[]; rows: unknown[][] }
+/** A list whose objects come in a few shapes: one column block per shape,
+    with each row's place in the original list. */
+interface Grouped { __groups: { cols: string[]; idx: number[]; rows: unknown[][] }[]; n: number }
+const PACK_MIN = 3;
+
+function sameKeys(list: unknown[]): string[] | null {
+  if (list.length < PACK_MIN) return null;
+  const first = list[0];
+  if (!first || typeof first !== 'object' || Array.isArray(first)) return null;
+  const keys = Object.keys(first);
+  for (let i = 1; i < list.length; i++) {
+    const o = list[i];
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+    const k = Object.keys(o);
+    if (k.length !== keys.length) return null;
+    for (let j = 0; j < keys.length; j++) if (k[j] !== keys[j]) return null;
+  }
+  return keys;
+}
+
+function groupKeys(list: unknown[]): Grouped | null {
+  if (list.length < PACK_MIN) return null;
+  const groups = new Map<string, { cols: string[]; idx: number[]; rows: unknown[][] }>();
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+    const cols = Object.keys(o);
+    const sig = cols.join('\u0001');
+    let g = groups.get(sig);
+    if (!g) {
+      if (groups.size >= 6) return null;
+      g = { cols, idx: [], rows: [] };
+      groups.set(sig, g);
+    }
+    g.idx.push(i);
+    g.rows.push(cols.map((c) => (o as Record<string, unknown>)[c]));
+  }
+  return { __groups: [...groups.values()], n: list.length };
+}
+
+/** The snapshot as it goes on the wire. */
+export function packSnapshot(st: SimState): Record<string, unknown> {
+  const out: Record<string, unknown> = { __packed: 1 };
+  for (const [key, value] of Object.entries(st)) {
+    if (Array.isArray(value)) {
+      const cols = sameKeys(value);
+      if (cols) {
+        const rows = value.map((o) => cols.map((c) => (o as Record<string, unknown>)[c]));
+        out[key] = { __cols: cols, rows } satisfies Packed;
+        continue;
+      }
+      const grouped = groupKeys(value);
+      if (grouped) {
+        out[key] = grouped;
+        continue;
+      }
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+/** Host side of the blood stream. Blood is paint: the whole list goes once
+    a second (and after any world change), and in between only the marks the
+    guest has not had yet. A dropped full send is simply retried next time. */
+export class DecalSender {
+  private base: Set<object> | null = null;
+  private seed = -1;
+  private tick = 0;
+
+  wire(snap: SimState): { wire: Record<string, unknown>; full: boolean; snap: SimState } {
+    const full = !this.base || this.seed !== snap.seed || this.tick + 1 >= DECAL_FULL_EVERY;
+    if (full) return { wire: packSnapshot(snap), full, snap };
+    const base = this.base!;
+    const wire = packSnapshot({ ...snap, decals: snap.decals.filter((d) => !base.has(d)) });
+    wire.decalTail = 1;
+    return { wire, full, snap };
+  }
+
+  /** The message went out: a full send becomes the new base. */
+  sent(out: { full: boolean; snap: SimState }): void {
+    if (out.full) {
+      this.base = new Set(out.snap.decals);
+      this.seed = out.snap.seed;
+      this.tick = 0;
+    } else {
+      this.tick++;
+    }
+  }
+
+  reset(): void {
+    this.base = null;
+  }
+}
+
+/** Guest side: keep the last full list and add each tail to it. */
+export class DecalReceiver {
+  private base: SimState['decals'] = [];
+
+  read(raw: unknown): SimState {
+    const tail = !!(raw as Record<string, unknown> | null)?.decalTail;
+    const st = unpackSnapshot(raw);
+    delete (st as unknown as Record<string, unknown>).decalTail;
+    if (tail) {
+      const all = this.base.concat(st.decals ?? []);
+      st.decals = all.length > 321 ? all.slice(all.length - 321) : all;
+    } else {
+      this.base = st.decals ?? [];
+    }
+    return st;
+  }
+}
+
+/** Back from the wire. A snapshot from an older host passes through as is. */
+export function unpackSnapshot(raw: unknown): SimState {
+  if (!raw || typeof raw !== 'object' || !(raw as Record<string, unknown>).__packed) return raw as SimState;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === '__packed') continue;
+    const g = value as Grouped | null;
+    if (g && typeof g === 'object' && Array.isArray(g.__groups) && typeof g.n === 'number') {
+      const list: unknown[] = new Array(g.n);
+      for (const grp of g.__groups) {
+        for (let r = 0; r < grp.rows.length; r++) {
+          const o: Record<string, unknown> = {};
+          for (let i = 0; i < grp.cols.length; i++) o[grp.cols[i]] = grp.rows[r][i];
+          list[grp.idx[r]] = o;
+        }
+      }
+      out[key] = list;
+      continue;
+    }
+    const p = value as Packed | null;
+    if (p && typeof p === 'object' && Array.isArray(p.__cols) && Array.isArray(p.rows)) {
+      out[key] = p.rows.map((row) => {
+        const o: Record<string, unknown> = {};
+        for (let i = 0; i < p.__cols.length; i++) o[p.__cols[i]] = row[i];
+        return o;
+      });
+      continue;
+    }
+    out[key] = value;
+  }
+  return out as unknown as SimState;
+}
+
 /* ---------------- host phone ---------------- */
 
 export class OnlineHost {
@@ -160,6 +316,8 @@ export class OnlineHost {
   private beatT: ReturnType<typeof setInterval> | null = null;
   private selfAway = false;
   private peerAway = false;
+
+  private decals = new DecalSender();
 
   constructor(code: string, private cb: HostCallbacks) {
     this.code = normalizeCode(code);
@@ -243,7 +401,8 @@ export class OnlineHost {
 
   /** Tell the guest that the run exists and send the first full state. */
   start(seed: number, st: SimState): boolean {
-    return this.send({ t: 'start', seed, st: hostSnapshot(st) });
+    this.decals.reset();
+    return this.send({ t: 'start', seed, st: packSnapshot(hostSnapshot(st)) as unknown as SimState });
   }
 
   /** The host owns the only simulation; this is the guest's whole view. */
@@ -255,7 +414,10 @@ export class OnlineHost {
     // drop a frame rather than queue seconds of stale worlds on a slow link
     const dc = conn.dataChannel;
     if (dc && dc.bufferedAmount > MAX_QUEUED_BYTES) return false;
-    return this.send({ t: 'state', st: hostSnapshot(st), events });
+    const out = this.decals.wire(hostSnapshot(st));
+    const ok = this.send({ t: 'state', st: out.wire as unknown as SimState, events });
+    if (ok) this.decals.sent(out);
+    return ok;
   }
 
   sendPause(on: boolean): void {
@@ -314,6 +476,7 @@ export class OnlineHost {
 /* ---------------- guest phone ---------------- */
 
 export class OnlineGuest {
+  private decals = new DecalReceiver();
   private peer: Peer;
   private conn: DataConnection | null = null;
   private opened = false;
@@ -487,8 +650,11 @@ export class OnlineGuest {
     if (m.t === 'away' && typeof m.on === 'boolean') {
       this.peerAway = m.on;
       if (!m.on) this.lastRecv = performance.now();
-    } else if (m.t === 'start' && m.st) this.cb.onStart(m.st);
-    else if (m.t === 'state' && m.st) this.cb.onState(m.st, m.events ?? []);
+    } else if (m.t === 'start' && m.st) {
+      this.cb.onStart(this.decals.read(m.st));
+    } else if (m.t === 'state' && m.st) {
+      this.cb.onState(this.decals.read(m.st), m.events ?? []);
+    }
     else if (m.t === 'pause' && typeof m.on === 'boolean') this.cb.onPause(m.on);
   }
 

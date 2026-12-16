@@ -15,6 +15,12 @@ import { genWalkinFloor, walkinSeed } from '../src/sim/walkin';
 import { emptyInput, PRESS } from '../src/core';
 import { STEP } from '../src/sim/config';
 import type { SimState, World } from '../src/sim/types';
+import { DecalSender, DecalReceiver, hostSnapshot, packSnapshot, unpackSnapshot } from '../src/net';
+import { pack as bpPack, unpack as bpUnpack } from 'peerjs-js-binarypack';
+
+const pack = (v: unknown): ArrayBuffer => bpPack(v as never) as ArrayBuffer;
+const unpack = (b: ArrayBuffer): unknown => bpUnpack(b) as unknown;
+import { isDeepStrictEqual } from 'node:util';
 
 export interface FeatureReport {
   ok: boolean;
@@ -262,6 +268,57 @@ function st0HasKnife(): boolean {
   return createState(424242, 1).players[0].arsenal.some((w) => w.id === 'knife');
 }
 
+/** The co-op wire: packed snapshots come back exactly as before, are much
+    smaller, and the blood stream keeps the guest's stains in step. */
+function netCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const st = createState(424242, 2);
+  const world = getWorld(424242);
+  placeSurvivors(st, world);
+  for (const p of st.players) p.hp = p.maxHp = 1e9;
+  const sender = new DecalSender();
+  const receiver = new DecalReceiver();
+  let oldBytes = 0;
+  let newBytes = 0;
+  let worstMissing = 0;
+  let worstExtra = 0;
+  for (let i = 0; i < 60 * 60; i++) {
+    settle(st);
+    const p = st.players[0];
+    const e = st.enemies[0];
+    const inp = { ...emptyInput(e ? Math.atan2(e.y - p.y, e.x - p.x) : 0), auto: true, fire: i % 20 < 4 };
+    step(st, world, [inp, emptyInput(0)]);
+    st.events.length = 0;
+    if (i % 4 !== 0) continue;
+    const snap = hostSnapshot(st);
+    const plain = unpack(pack({ st: snap })) as { st: SimState };
+    // exact round trip of the packing alone
+    if (i % 600 === 0) {
+      const back = unpackSnapshot((unpack(pack({ st: packSnapshot(snap) })) as { st: unknown }).st);
+      if (!isDeepStrictEqual(back, plain.st)) fail(`packed snapshot differs after the round trip at tick ${i}`);
+    }
+    const out = sender.wire(snap);
+    const bytes = pack({ st: out.wire }).byteLength;
+    oldBytes += pack({ st: snap }).byteLength;
+    newBytes += bytes;
+    sender.sent(out);
+    const got = receiver.read((unpack(pack({ st: out.wire })) as { st: unknown }).st);
+    const key = (d: { x: number; y: number; r: number }): string => `${d.x},${d.y},${d.r}`;
+    const have = new Set(got.decals.map(key));
+    const want = new Set(snap.decals.map(key));
+    let missing = 0;
+    for (const k of want) if (!have.has(k)) missing++;
+    let extra = 0;
+    for (const k of have) if (!want.has(k)) extra++;
+    worstMissing = Math.max(worstMissing, missing);
+    worstExtra = Math.max(worstExtra, extra);
+  }
+  metrics.netBytesPct = Math.round((100 * newBytes) / oldBytes);
+  metrics.netWorstMissingDecals = worstMissing;
+  metrics.netWorstExtraDecals = worstExtra;
+  if (worstMissing > 0) fail(`the guest missed ${worstMissing} blood marks`);
+  if (newBytes > oldBytes * 0.7) fail(`packed snapshots are only ${metrics.netBytesPct}% smaller`);
+}
+
 export function featureAudit(): FeatureReport {
   const failures: string[] = [];
   const metrics: FeatureReport['metrics'] = {};
@@ -271,5 +328,6 @@ export function featureAudit(): FeatureReport {
   craftCheck(fail, metrics);
   floorGunCheck(fail, metrics);
   autoCheck(fail, metrics);
+  netCheck(fail, metrics);
   return { ok: failures.length === 0, failures, metrics };
 }
