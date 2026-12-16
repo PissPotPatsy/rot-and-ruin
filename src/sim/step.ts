@@ -6,7 +6,8 @@ import { updateDirector, updateEnemies, updateFeeding, updateTurns } from './ai'
 import { buildFlow, resolveCircle } from './world';
 import { perf } from './perf';
 import { tickPhase } from './state';
-import { placeSurvivors, updateSurvivors } from './survivors';
+import { updateSurvivors } from './survivors';
+import { updateSearch } from './craft';
 
 const FLOW_INTERVAL = 0.22;
 
@@ -46,6 +47,9 @@ export function step(st: SimState, world: World, inputs: PlayerInput[], dt = STE
     stepPlayer(st, world, p, input, dt);
   }
 
+  // standing still beside furniture goes through it
+  updateSearch(st, world, dt);
+
   // players shoulder past each other instead of stacking
   if (st.players.length > 1) {
     for (let i = 0; i < st.players.length; i++) {
@@ -69,11 +73,6 @@ export function step(st: SimState, world: World, inputs: PlayerInput[], dt = STE
         }
       }
     }
-  }
-
-  // the street's holdouts are placed on the first step of a street run
-  if (st.survivors === undefined && world.style !== 'hospital' && world.style !== 'walkin') {
-    placeSurvivors(st, world);
   }
 
   const aiStart = perf.timing ? performance.now() : 0;

@@ -1,5 +1,7 @@
 import { fmtTime, type Meta, type Settings } from './core';
 import { PERKS_BY_ID } from './sim/config';
+import { MATS, MAT_NAMES, RECIPES, canCraft } from './sim/craft';
+import type { PlayerState } from './sim/types';
 import type { SimState } from './sim/types';
 
 /* ============================================================
@@ -411,6 +413,77 @@ export class UI {
     this.handlers.ui();
     this.hideAll();
     fn?.(id);
+  }
+
+  /* ---------------- craft bench ---------------- */
+
+  private craftBox = $('#craft');
+  private craftPick: ((id: string) => void) | null = null;
+  private craftKey = '';
+
+  craftOpen(): boolean {
+    return !!this.craftBox && !this.craftBox.classList.contains('hidden');
+  }
+
+  /** Open the bench over the play. The game keeps running underneath. */
+  showCraft(p: PlayerState, pick: (id: string) => void, close: () => void): void {
+    if (!this.craftBox) return;
+    this.craftPick = pick;
+    this.craftKey = '';
+    this.craftBox.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'chead';
+    const title = document.createElement('div');
+    title.className = 'ctitle';
+    title.textContent = 'MAKE SOMETHING';
+    const x = document.createElement('button');
+    x.className = 'cclose';
+    x.textContent = 'CLOSE';
+    x.addEventListener('click', () => close());
+    head.append(title, x);
+    const mats = document.createElement('div');
+    mats.className = 'cmats';
+    mats.dataset.role = 'mats';
+    const grid = document.createElement('div');
+    grid.className = 'cgrid';
+    for (const r of RECIPES) {
+      const b = document.createElement('button');
+      b.className = 'crec';
+      b.dataset.recipe = r.id;
+      const cost = (Object.keys(r.cost) as (keyof typeof MAT_NAMES)[])
+        .map((k) => `${r.cost[k]} ${MAT_NAMES[k]}`).join(' · ');
+      b.innerHTML = `${r.name}<small>${r.desc}</small><span class="cost">${cost}</span>`;
+      b.addEventListener('click', () => this.craftPick?.(r.id));
+      grid.appendChild(b);
+    }
+    const hint = document.createElement('div');
+    hint.className = 'chint';
+    hint.textContent = 'Stand still beside a shelf, cabinet, desk, wardrobe or fridge to search it. Shops and warehouses hold the most.';
+    this.craftBox.append(head, mats, grid, hint);
+    this.craftBox.classList.remove('hidden');
+    this.refreshCraft(p);
+  }
+
+  /** Keep the counts and buttons true while the bench is open. */
+  refreshCraft(p: PlayerState): void {
+    if (!this.craftOpen()) return;
+    const key = MATS.map((k) => p.mats?.[k] ?? 0).join(',') + (p.nailBat ? 'b' : '') +
+      `|${p.lures ?? 0},${p.medkits},${p.flares}`;
+    if (key === this.craftKey) return;
+    this.craftKey = key;
+    const mats = this.craftBox.querySelector('[data-role="mats"]');
+    if (mats) {
+      mats.innerHTML = MATS.map((k) => `<span>${MAT_NAMES[k]} <b>${p.mats?.[k] ?? 0}</b></span>`).join('');
+    }
+    for (const r of RECIPES) {
+      const b = this.craftBox.querySelector<HTMLButtonElement>(`[data-recipe="${r.id}"]`);
+      if (b) b.disabled = !canCraft(p, r);
+    }
+  }
+
+  hideCraft(): void {
+    this.craftBox?.classList.add('hidden');
+    this.craftPick = null;
   }
 
   toast(text: string): void {

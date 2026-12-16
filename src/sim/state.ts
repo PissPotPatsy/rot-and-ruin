@@ -316,6 +316,8 @@ export function copyRunStats(src: PlayerState, dst: PlayerState): void {
   dst.medkits = src.medkits;
   dst.flares = src.flares;
   dst.lures = src.lures;
+  dst.mats = src.mats ? { ...src.mats } : undefined;
+  dst.nailBat = src.nailBat;
   dst.cash = src.cash;
   dst.level = src.level;
   dst.xp = src.xp;

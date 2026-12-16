@@ -14,6 +14,8 @@ import { decodeHospitalSeed, FLOORS, isHospitalSeed, LOBBY_SPAWN, STAIRS_ARRIVAL
 import { HOSPITAL_ARRIVAL_CLEARANCE, hospitalRoomSpot } from './sim/hospitalSpawn';
 import { persistRun, resumeRun } from './sim/save';
 import { choosePerk } from './sim/act';
+import { craft } from './sim/craft';
+import { placeSurvivors } from './sim/survivors';
 import { enemyAIState, type EnemyAIState } from './sim/lifecycle';
 import { floorAt, roomZoneAt } from './sim/world';
 import { nextPending, type PendingCard } from './sim/pending';
@@ -74,6 +76,8 @@ export class Game {
   private netT = 0;
   /** beat clock for beeping noisemakers */
   private lureT = 0;
+  /** last craft-bench toggle, so one press cannot open and close it */
+  private craftAt = 0;
   /** each survivor's last known leader, for the join and loss toasts */
   private survivorSeen = new Map<number, number>();
   /** Host events since the last snapshot went out. The host sends 15 times a
@@ -219,6 +223,7 @@ export class Game {
     this.seed = (Math.floor(Math.random() * 0xfffffff) ^ Date.now()) >>> 0;
     this.world = getWorld(this.seed);
     this.state = makeState(this.seed, this.players);
+    placeSurvivors(this.state, this.world);
     this.renderer.resetRun();
     this.renderer.camX = this.state.players[0].x;
     this.renderer.camY = this.state.players[0].y;
@@ -252,6 +257,7 @@ export class Game {
     }
     try {
       this.state = resumeRun(save);
+      if (!this.state.survivors) placeSurvivors(this.state, getWorld(this.state.seed));
     } catch {
       this.startFreshAfterBadSave();
       return;
@@ -394,6 +400,7 @@ export class Game {
         this.remote2 = { ...input, presses: this.remote2.presses | input.presses };
       },
       onPerk: (id) => this.applyGuestPerk(id),
+      onCraft: (id) => { craft(this.state, 1, id); },
       onElevator: () => this.guestElevator(),
       onFloor: (floor) => this.guestFloor(floor),
       onRetry: () => this.startOnlineHost(),
@@ -494,6 +501,7 @@ export class Game {
     this.seed = (Math.floor(Math.random() * 0xfffffff) ^ Date.now()) >>> 0;
     this.world = getWorld(this.seed);
     this.state = makeState(this.seed, 2);
+    placeSurvivors(this.state, getWorld(this.seed));
     // Both online sides use the same entry helper: slot 0 here, slot 1 on the
     // guest, and the state count keeps the host hearing the guest's footsteps.
     enterCoopRun(this.coop, this.state.players, 'host');
@@ -857,6 +865,7 @@ export class Game {
     // the sim must know the current view before it spawns this step
     this.syncSpawnRadius();
     const raw1 = this.input.poll();
+    this.craftBench(raw1, p);
     const aim = this.input.aim(p.x, p.y, this.renderer.camX, this.renderer.camY, this.renderer.zoom, p.angle);
 
     const inputs: InputState[] = [];
@@ -968,11 +977,41 @@ export class Game {
       p.alive ? p : undefined);
   }
 
+  /** The craft bench: its key opens and closes a panel on this phone only.
+      The press never reaches the sim; a pick is a sim action (the guest
+      sends it to the host, like a perk). */
+  private craftBench(raw: InputState, p: PlayerState): void {
+    if (raw.presses & PRESS.craft) {
+      raw.presses &= ~PRESS.craft;
+      // a press can sit in the mask across a frame that ran no step: toggle once
+      const now = performance.now();
+      if (now - this.craftAt < 250) return;
+      this.craftAt = now;
+      if (this.ui.craftOpen()) this.ui.hideCraft();
+      else if (p.alive) {
+        this.ui.showCraft(p, (id) => this.craftPick(id), () => this.ui.hideCraft());
+      }
+    }
+    if (this.ui.craftOpen()) {
+      if (!p.alive) this.ui.hideCraft();
+      else this.ui.refreshCraft(p);
+    }
+  }
+
+  private craftPick(id: string): void {
+    if (this.online === 'guest') {
+      this.netGuest?.sendCraft(id);
+      return;
+    }
+    if (!craft(this.state, this.local, id)) this.audio.dry();
+  }
+
   /** Guest phones do not step the sim. They send input and draw snapshots. */
   private updateGuest(dt: number, frameDt: number): void {
     const st = this.state;
     const p = st.players[1] ?? st.players[0];
     const raw1 = this.input.poll();
+    this.craftBench(raw1, p);
     const aim = this.input.aim(p.x, p.y, this.renderer.camX, this.renderer.camY, this.renderer.zoom, p.angle);
     const input = { ...raw1, aim: p.alive ? aim : p.angle };
     // the lift is a floor list, not an up/down press: open it on this phone and

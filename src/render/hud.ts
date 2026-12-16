@@ -1065,8 +1065,8 @@ export class Hud {
     ctx.font = `700 10px ${MONO}`;
     ctx.fillStyle = 'rgba(210,214,198,0.8)';
     const text = L.compact
-      ? 'WASD MOVE · MOUSE AIM · SPACE DODGE · R RELOAD · G FLARE · T LURE'
-      : 'WASD MOVE · MOUSE AIM · SHIFT SPRINT · SPACE DODGE · R RELOAD · G FLARE · T LURE · E MEDKIT/BUY · F LIGHT · Q KNIFE';
+      ? 'WASD MOVE · MOUSE AIM · SPACE DODGE · R RELOAD · G FLARE · T LURE · C MAKE'
+      : 'WASD MOVE · MOUSE AIM · SHIFT SPRINT · SPACE DODGE · R RELOAD · G FLARE · T LURE · C MAKE · E MEDKIT/BUY · F LIGHT · Q KNIFE';
     ctx.fillText(text, L.w / 2, L.h - (L.compact ? 116 : 34));
     ctx.restore();
   }

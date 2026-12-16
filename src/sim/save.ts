@@ -24,7 +24,9 @@ export function capturePartner(st: SimState): RunPartnerSave | undefined {
     x: p.x,
     y: p.y,
     flares: p.flares,
-    lures: p.lures
+    lures: p.lures,
+    mats: p.mats ? { ...p.mats } : undefined,
+    nailBat: p.nailBat || undefined
   };
 }
 
@@ -48,6 +50,8 @@ export function buildRunSave(st: SimState): RunSave {
       x: r.x, y: r.y, angle: r.angle, r: r.r, kind: r.kind, seed: r.seed
     })),
     soldWalls: st.weaponWalls.filter((w) => w.sold).map((w) => w.id),
+    searched: st.searched && st.searched.length > 0 ? [...st.searched] : undefined,
+    takenGuns: (st.floorWeapons ?? []).filter((f) => f.taken).map((f) => f.id),
     player2: capturePartner(st),
     pending: st.pending.length > 0
       ? st.pending.map((q) => ({ slot: q.slot, options: [...q.options] }))
@@ -55,6 +59,7 @@ export function buildRunSave(st: SimState): RunSave {
     player: {
       x: p.x, y: p.y, hp: p.hp, maxHp: p.maxHp, staminaMax: p.staminaMax,
       level: p.level, xp: p.xp, medkits: p.medkits, flares: p.flares, lures: p.lures, cash: p.cash, cur: p.cur,
+      mats: p.mats ? { ...p.mats } : undefined, nailBat: p.nailBat || undefined,
       arsenal: p.arsenal.map((w) => ({ id: w.id, mag: w.mag, reserve: w.reserve })),
       perks: { ...p.perks }
     }
@@ -123,6 +128,11 @@ export function resumeRun(save: RunSave): SimState {
       .map((r) => ({ x: r.x, y: r.y, angle: r.angle, r: r.r, kind: r.kind as keyof typeof ENEMIES, seed: r.seed }));
   }
   applySoldWalls(st, save.soldWalls ?? []);
+  if (Array.isArray(save.searched)) st.searched = save.searched.filter((n) => Number.isInteger(n) && n >= 0);
+  if (Array.isArray(save.takenGuns)) {
+    const taken = new Set(save.takenGuns);
+    for (const f of st.floorWeapons ?? []) if (taken.has(f.id)) f.taken = true;
+  }
   const p = st.players[0];
   placeAt(p, save.player.x, save.player.y);
   p.maxHp = Math.max(1, Math.floor(save.player.maxHp));
@@ -132,6 +142,7 @@ export function resumeRun(save: RunSave): SimState {
   p.medkits = clamp(Math.floor(save.player.medkits), 0, 5);
   p.flares = clamp(Math.floor(Number.isFinite(save.player.flares) ? save.player.flares! : p.flares), 0, FLARE_MAX);
   if (Number.isFinite(save.player.lures)) p.lures = clamp(Math.floor(save.player.lures!), 0, LURE_MAX);
+  restoreMats(p, save.player.mats, save.player.nailBat);
   p.cash = Math.max(0, Math.floor(save.player.cash ?? 0));
   const clean = cleanArsenal(save.player.arsenal);
   p.arsenal = clean.slots;
@@ -181,6 +192,20 @@ export function restorePartner(p: PlayerState, save?: RunPartnerSave): void {
   p.medkits = clamp(Number.isFinite(save.medkits) ? Math.floor(save.medkits!) : p.medkits, 0, 5);
   p.flares = clamp(Math.floor(Number.isFinite(save.flares) ? save.flares! : p.flares), 0, FLARE_MAX);
   if (Number.isFinite(save.lures)) p.lures = clamp(Math.floor(save.lures!), 0, LURE_MAX);
+  restoreMats(p, save.mats, save.nailBat);
   if (!p.alive) p.hp = 0;
   else p.hp = Math.max(1, p.hp);
+}
+
+/** Materials come back only as small whole counts of known names. */
+function restoreMats(p: PlayerState, mats: unknown, bat: unknown): void {
+  if (mats && typeof mats === 'object') {
+    const out: NonNullable<PlayerState['mats']> = {};
+    for (const k of ['scrap', 'tape', 'cloth', 'chem', 'parts', 'nails'] as const) {
+      const v = (mats as Record<string, unknown>)[k];
+      if (typeof v === 'number' && Number.isFinite(v)) out[k] = clamp(Math.floor(v), 0, 12);
+    }
+    p.mats = out;
+  }
+  if (bat === true) p.nailBat = true;
 }

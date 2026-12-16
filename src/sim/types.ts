@@ -66,6 +66,16 @@ export interface PlayerState {
   flares: number;
   /** noisemakers: thrown, they beep and pull the horde for LURE_LIFE seconds */
   lures?: number;
+  /** scavenged crafting materials, by name (scrap, tape, cloth, chem, parts, nails) */
+  mats?: Partial<Record<'scrap' | 'tape' | 'cloth' | 'chem' | 'parts' | 'nails', number>>;
+  /** seconds spent going through the furniture at searchAt */
+  searchT?: number;
+  searchAt?: number;
+  /** the last loot or craft line, shown over the survivor for lootT seconds */
+  lootMsg?: string;
+  lootT?: number;
+  /** crafted: the knife swings as a nail bat */
+  nailBat?: boolean;
   /** cash earned from kills, spent at wall-mounted weapon shops */
   cash: number;
   flashlight: boolean;
@@ -674,6 +684,8 @@ export interface SimState {
   weaponWalls: WeaponWall[];
   /** guns lying in rooms around town; absent in older snapshots */
   floorWeapons?: FloorWeapon[];
+  /** furniture already searched this run, by searchable id */
+  searched?: number[];
   /** other survivors in town; absent in older snapshots */
   survivors?: Survivor[];
   decals: Decal[];

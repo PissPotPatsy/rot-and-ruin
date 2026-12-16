@@ -130,7 +130,9 @@ export const PRESS = {
   slot7: 1 << 12,
   confirm: 1 << 13,
   flare: 1 << 14,
-  lure: 1 << 15
+  lure: 1 << 15,
+  /** opens the craft panel on this phone; never reaches the sim */
+  craft: 1 << 16
 } as const;
 
 export interface InputState {
@@ -285,6 +287,9 @@ export interface RunPartnerSave {
   flares?: number;
   /** noisemakers; absent in saves made before lures */
   lures?: number;
+  /** crafting materials and the nail bat; absent in older saves */
+  mats?: Record<string, number>;
+  nailBat?: boolean;
 }
 
 /** A body left by the horde, kept so the street still tells the story on Resume. */
@@ -313,6 +318,9 @@ export interface RunSave {
   players?: 1 | 2;
   /** wall shop ids already bought; absent in older saves */
   soldWalls?: number[];
+  /** furniture searched this run, and guns already picked up */
+  searched?: number[];
+  takenGuns?: number[];
   /** player two's loadout; absent in solo and older co-op saves */
   player2?: RunPartnerSave;
   /** waiting level-up choices, oldest first; absent in saves made before this field */
@@ -322,6 +330,7 @@ export interface RunSave {
   player: {
     x: number; y: number; hp: number; maxHp: number; level: number; xp: number;
     medkits: number; flares?: number; lures?: number; cur: number;
+    mats?: Record<string, number>; nailBat?: boolean;
     /** optional so saves made before stamina perks still load */
     staminaMax?: number;
     /** cash earned from kills; absent in saves made before wall shops */

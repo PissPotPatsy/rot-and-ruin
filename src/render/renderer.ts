@@ -4,6 +4,7 @@ import { WEAPONS, flashlightPower } from '../sim/config';
 import type { EnemyState, Flare, Lamp, PlayerState, SimEvent, SimState, World, WorldRect } from '../sim/types';
 import { blocked } from '../sim/world';
 import { gunShop } from '../sim/loot';
+import { SEARCH_TIME, searchables } from '../sim/craft';
 import { insideRect, isRotated } from '../sim/geom';
 import { getAtlas, grainOffset, type Atlas } from './atlas';
 import { Lighting, ceilingPoolReach, type Light } from './light';
@@ -481,6 +482,7 @@ export class Renderer {
       } else if (a.p) drawPlayer(ctx, a.p, this.time);
     }
     this.drawSurvivorTags(ctx, st, v);
+    if (me) this.drawSearchHints(ctx, st, world, me);
 
     /* --- projectiles --- */
     this.drawProjectiles(ctx, st);
@@ -747,6 +749,62 @@ export class Renderer {
   }
 
   /** Room names and floor markings painted on the floor, under the actors. */
+  /** Scavenging feedback for this phone's survivor: unsearched furniture
+      close by gets a faint amber edge, a search in progress fills a ring,
+      and what it found floats above the head. */
+  private drawSearchHints(ctx: CanvasRenderingContext2D, st: SimState, world: World, me: PlayerState): void {
+    const list = searchables(world);
+    if (list.length === 0 || !me.alive) return;
+    const done = st.searched ?? [];
+    ctx.save();
+    ctx.strokeStyle = 'rgba(232,180,90,0.42)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    for (const s of list) {
+      const r = s.rect;
+      const cx = r.x + r.w / 2;
+      const cy = r.y + r.h / 2;
+      if (Math.abs(cx - me.x) > 150 || Math.abs(cy - me.y) > 150) continue;
+      if (done.includes(s.id)) continue;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(r.angle ?? 0);
+      const w = (r.rw ?? r.w) + 6;
+      const h = (r.rh ?? r.h) + 6;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.restore();
+    }
+    ctx.setLineDash([]);
+    const t = me.searchT ?? 0;
+    if (t > 0) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(me.x, me.y, 24, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(232,180,90,0.95)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(me.x, me.y, 24, -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, t / SEARCH_TIME));
+      ctx.stroke();
+    }
+    if ((me.lootT ?? 0) > 0 && me.lootMsg) {
+      const a = Math.min(1, (me.lootT ?? 0) / 0.5);
+      ctx.font = '800 11px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const y = me.y - 40 - (2.2 - (me.lootT ?? 0)) * 8;
+      const w = ctx.measureText(me.lootMsg).width + 12;
+      ctx.fillStyle = `rgba(6,9,8,${(0.75 * a).toFixed(3)})`;
+      ctx.fillRect(me.x - w / 2, y - 8, w, 16);
+      ctx.fillStyle = `rgba(240,214,170,${a.toFixed(3)})`;
+      ctx.fillText(me.lootMsg, me.x, y);
+    }
+    ctx.restore();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+
   /** A survivor's jacket colour, name and health. Drawn before the ceilings,
       so a holdout in a closed room stays a sound, not a name on the roof. */
   private drawSurvivorTags(ctx: CanvasRenderingContext2D, st: SimState, v: View): void {

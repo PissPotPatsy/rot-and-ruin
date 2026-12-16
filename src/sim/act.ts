@@ -123,15 +123,17 @@ export function meleeSwing(st: SimState, p: PlayerState): void {
   p.staminaWait = STAMINA_WAIT;
   addEvent(st, { t: 'melee', x: p.x, y: p.y, a: p.angle });
   const d = derived(p);
-  const range = def.range || 52;
-  const arc = def.arc || 1;
+  // a crafted nail bat: a longer, heavier swing
+  const range = (def.range || 52) + (p.nailBat ? 18 : 0);
+  const arc = (def.arc || 1) * (p.nailBat ? 1.2 : 1);
+  const batMul = p.nailBat ? 1.8 : 1;
   for (const e of [...st.enemies]) {
     const dd = dist(p.x, p.y, e.x, e.y);
     if (dd > range + e.r) continue;
     const a = Math.atan2(e.y - p.y, e.x - p.x);
     if (Math.abs(angDiff(p.angle, a)) > arc * 0.5 + e.r / Math.max(24, dd)) continue;
     const crit = rngNext(st) < 0.24;
-    damageEnemy(st, e, def.dmg * d.dmg * (crit ? 1.9 : 1), crit, Math.cos(a) * 190, Math.sin(a) * 190, p.slot);
+    damageEnemy(st, e, def.dmg * d.dmg * batMul * (crit ? 1.9 : 1), crit, Math.cos(a) * 190, Math.sin(a) * 190, p.slot);
   }
 }
 

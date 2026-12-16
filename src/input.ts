@@ -73,6 +73,7 @@ const TOUCH_ACTION: Record<string, number> = {
   medkit: PRESS.medkit,
   flare: PRESS.flare,
   lure: PRESS.lure,
+  craft: PRESS.craft,
   dodge: PRESS.dodge,
   reload: PRESS.reload,
   melee: PRESS.melee,
@@ -104,7 +105,8 @@ function layoutTouch(t: TouchUI, vw: number, vh: number): TouchUI {
     { id: 'melee', x: right - gap * 0.5, y: bottom - gap, r, label: '/' },
     { id: 'swap', x: right - gap * 1.5, y: bottom - gap, r, label: 'S' },
     { id: 'flare', x: right - gap * 2.5, y: bottom - gap, r, label: 'FLR' },
-    { id: 'lure', x: right - gap * 3, y: bottom, r, label: 'LURE' }
+    { id: 'lure', x: right - gap * 3, y: bottom, r, label: 'LURE' },
+    { id: 'craft', x: right - gap * 3.5, y: bottom - gap, r, label: 'MAKE' }
   ];
   Object.assign(t.move, { hx: sr + 22, hy: sy, r: sr });
   Object.assign(t.aim, { hx: vw - sr - 22, hy: sy, r: sr });
@@ -255,6 +257,7 @@ export class Input {
         if (k === 'f') this.presses1 |= PRESS.flash;
         if (k === 'g') this.presses1 |= PRESS.flare;
         if (k === 't') this.presses1 |= PRESS.lure;
+        if (k === 'c') this.presses1 |= PRESS.craft;
         if (k === 'tab') {
           e.preventDefault();
           this.presses1 |= PRESS.cycle;

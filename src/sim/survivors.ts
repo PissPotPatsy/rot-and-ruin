@@ -48,6 +48,7 @@ const FIRE: Partial<Record<WeaponId, { cd: number; dmg: number }>> = {
 export function placeSurvivors(st: SimState, world: World): void {
   const rand = mulberry32((st.seed ^ 0x5017a1) >>> 0);
   const list: Survivor[] = (st.survivors = []);
+  if (world.style === 'hospital' || world.style === 'walkin') return;
   const homes = world.rects.filter((b) =>
     b.kind === 'building' && b.interior && b.rooms && b.rooms.length > 0);
   const cx = world.w / 2;
@@ -254,12 +255,16 @@ export function updateSurvivors(st: SimState, world: World, dt: number): void {
     } else {
       s.vx *= Math.pow(0.002, dt);
       s.vy *= Math.pow(0.002, dt);
+      // settled: stop for good instead of creeping a hair every tick
+      if (Math.abs(s.vx) < 2 && Math.abs(s.vy) < 2) {
+        s.vx = 0;
+        s.vy = 0;
+      }
     }
     const px = s.x;
     const py = s.y;
     s.x += s.vx * dt;
     s.y += s.vy * dt;
-    resolveCircle(world, s);
     // survivors and players do not stack
     for (const p of st.players) {
       if (!p.alive) continue;
@@ -279,7 +284,8 @@ export function updateSurvivors(st: SimState, world: World, dt: number): void {
         s.y += ((s.y - o.y) / d) * (s.r * 2 - d) * 0.5;
       }
     }
-    resolveCircle(world, s);
+    // one wall query, and only for a body that actually moved this tick
+    if (s.x !== px || s.y !== py) resolveCircle(world, s);
     const moved = Math.hypot(s.x - px, s.y - py);
     if (moved > 0.02) s.walkPhase += moved * 0.078;
 

@@ -108,6 +108,7 @@ export type HostMessage =
 export type GuestMessage =
   | { t: 'input'; input: InputState }
   | { t: 'perk'; id: string }
+  | { t: 'craft'; id: string }
   | { t: 'pause'; on: boolean }
   | { t: 'elevator' }
   | { t: 'floor'; floor: number }
@@ -120,6 +121,8 @@ export interface HostCallbacks {
   onReady: () => void;
   onInput: (input: InputState) => void;
   onPerk: (id: string) => void;
+  /** the guest made something at its craft bench */
+  onCraft: (id: string) => void;
   /** the guest is at the lift and wants to pick a floor */
   onElevator: () => void;
   onFloor: (floor: number) => void;
@@ -223,6 +226,7 @@ export class OnlineHost {
       if (input) this.cb.onInput(input);
     }
     else if (m.t === 'perk' && typeof m.id === 'string') this.cb.onPerk(m.id);
+    else if (m.t === 'craft' && typeof m.id === 'string') this.cb.onCraft(m.id);
     else if (m.t === 'pause' && typeof m.on === 'boolean') this.cb.onPauseRequest(m.on);
     else if (m.t === 'elevator') this.cb.onElevator();
     else if (m.t === 'floor' && typeof m.floor === 'number' && Number.isFinite(m.floor)) this.cb.onFloor(Math.floor(m.floor));
@@ -502,6 +506,10 @@ export class OnlineGuest {
     const dc = this.conn?.dataChannel;
     if (dc && dc.bufferedAmount > MAX_QUEUED_BYTES) return;
     this.send({ t: 'input', input });
+  }
+
+  sendCraft(id: string): void {
+    this.send({ t: 'craft', id });
   }
 
   sendPerk(id: string): void {
