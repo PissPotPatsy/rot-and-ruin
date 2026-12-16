@@ -1,0 +1,10 @@
+{
+  /* The harness and bench drive the shipped modules headlessly, so they must be
+     type-checked against the same strict settings as src. They are not part of
+     the app bundle, hence a separate project. */
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"]
+  },
+  "include": ["scripts", "vite.config.ts"]
+}

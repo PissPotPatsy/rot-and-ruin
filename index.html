@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0a0d0b" />
+<meta name="description" content="Rot & Ruin — hold the dead line through the night." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230d1210'/%3E%3Cpath d='M16 5l2.8 7.4 7.9.5-6.1 5.2 2.1 7.7L16 21.3l-6.7 4.5 2.1-7.7L5.3 12.9l7.9-.5z' fill='%23e8b45a'/%3E%3C/svg%3E">
+<title>ROT &amp; RUIN</title>
+<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials" />
+<link rel="apple-touch-icon" href="./icon-192.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="mobile-web-app-capable" content="yes" />
+<style>
+  :root{
+    --ink:#e6e1d3;
+    --dim:#8e9385;
+    --amber:#e8b45a;
+    --amber-soft:#f2d49a;
+    --blood:#c0472f;
+    --moss:#7d9464;
+    --panel:rgba(11,15,13,.86);
+    --line:rgba(232,180,90,.28);
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    --display:"Arial Narrow","Roboto Condensed",Oswald,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#050706;color:var(--ink);font-family:var(--mono)}
+  body{overscroll-behavior:none;touch-action:none}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block;background:#070a08}
+  #vignette{position:fixed;inset:0;pointer-events:none;z-index:2;
+    background:radial-gradient(120% 100% at 50% 45%,transparent 38%,rgba(0,0,0,.36) 74%,rgba(0,0,0,.72) 100%)}
+  #scan{position:fixed;inset:0;pointer-events:none;z-index:3;opacity:.16;mix-blend-mode:overlay;
+    background:repeating-linear-gradient(0deg,rgba(255,255,255,.10) 0 1px,transparent 1px 3px)}
+
+  .overlay{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;
+    padding:max(18px,env(safe-area-inset-top)) 18px max(18px,env(safe-area-inset-bottom));
+    background:radial-gradient(130% 110% at 50% 40%,rgba(4,7,5,.55),rgba(3,5,4,.93));
+    backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+  .hidden{display:none!important}
+  .overlay.hidden{display:none}
+  .sheet{width:min(560px,100%);max-height:92vh;overflow:auto;position:relative;
+    background:linear-gradient(180deg,rgba(16,21,17,.96),rgba(8,11,9,.98));
+    border:1px solid rgba(232,180,90,.22);border-radius:3px;
+    box-shadow:0 26px 80px rgba(0,0,0,.72),inset 0 1px 0 rgba(255,255,255,.05);
+    padding:clamp(18px,4vw,32px)}
+  .sheet::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:2px;
+    background:repeating-linear-gradient(0deg,rgba(255,255,255,.02) 0 2px,transparent 2px 5px)}
+
+  .kicker{font-size:10px;letter-spacing:.36em;text-transform:uppercase;color:var(--amber);opacity:.85;margin:0 0 10px}
+  h1.title{margin:0;font-family:var(--display);font-weight:900;font-stretch:condensed;
+    font-size:clamp(44px,10vw,76px);line-height:.84;letter-spacing:.01em;text-transform:uppercase;
+    color:#efe7d3;text-shadow:0 3px 0 rgba(0,0,0,.6),0 0 46px rgba(232,180,90,.20)}
+  h1.title em{font-style:normal;color:var(--blood);text-shadow:0 3px 0 rgba(0,0,0,.6),0 0 40px rgba(192,71,47,.45)}
+  .sub{margin:12px 0 0;color:var(--dim);font-size:11.5px;line-height:1.75;letter-spacing:.09em;text-transform:uppercase}
+  .rule{height:1px;margin:20px 0;background:linear-gradient(90deg,var(--line),rgba(232,180,90,0))}
+  h2{margin:0 0 10px;font-family:var(--display);font-size:22px;letter-spacing:.10em;text-transform:uppercase;font-weight:800}
+  p{margin:0 0 12px;font-size:12.5px;line-height:1.7;color:#b9bdb0}
+  .muted{color:#7d8378;font-size:11px;line-height:1.7}
+
+  .btn{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;
+    margin:0 0 8px;padding:14px 16px;cursor:pointer;text-align:left;
+    font-family:var(--mono);font-size:12px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;
+    color:#e9e4d6;background:linear-gradient(180deg,rgba(38,46,38,.85),rgba(20,26,21,.9));
+    border:1px solid rgba(232,180,90,.20);border-radius:2px;
+    transition:transform .06s linear,background .12s,border-color .12s}
+  .btn:hover{background:linear-gradient(180deg,rgba(58,68,52,.95),rgba(28,34,28,.95));border-color:rgba(232,180,90,.5)}
+  .btn:active{transform:translateY(1px)}
+  .btn small{display:block;font-size:9.5px;font-weight:400;letter-spacing:.12em;color:#9aa08f;margin-top:4px;text-transform:none}
+  .btn .k{font-size:10px;color:var(--amber);opacity:.7;letter-spacing:.2em}
+  .btn.primary{background:linear-gradient(180deg,rgba(232,180,90,.94),rgba(168,116,42,.96));color:#17150e;border-color:#f4d59c}
+  .btn.primary small,.btn.primary .k{color:#3a2a10;opacity:.8}
+  .btn.primary:hover{background:linear-gradient(180deg,#f6cd84,#c98f36)}
+  .btn.danger{border-color:rgba(192,71,47,.45);color:#f0c6bd}
+  .btn.ghost{background:transparent}
+  button:focus-visible{outline:2px solid var(--amber-soft);outline-offset:2px}
+  .row{display:flex;gap:8px}
+  .row>*{flex:1}
+  #confirm .row{flex-direction:column}
+
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;margin:18px 0;
+    background:rgba(232,180,90,.14);border:1px solid rgba(232,180,90,.14)}
+  .stats div{background:rgba(8,12,9,.9);padding:12px 10px;text-align:center}
+  .stats b{display:block;font-family:var(--display);font-size:26px;line-height:1;color:var(--amber-soft);font-weight:800}
+  .stats span{display:block;margin-top:6px;font-size:9px;letter-spacing:.22em;text-transform:uppercase;color:#7e8578}
+
+  .keys{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:11.5px;align-items:center}
+  .keys kbd{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:#e7dfcb;
+    background:rgba(48,54,44,.7);border:1px solid rgba(232,180,90,.22);border-bottom-width:2px;
+    border-radius:2px;padding:3px 7px;white-space:nowrap}
+  .keys span{color:#9fa693}
+
+  /* level-up cards */
+  #levelup .sheet{width:min(860px,100%);background:none;border:none;box-shadow:none;padding:0}
+  #levelup .overlay-head{text-align:center;margin-bottom:16px}
+  #levelup .overlay-head h2{color:var(--amber-soft);text-shadow:0 0 30px rgba(232,180,90,.4)}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  @media (max-width:640px){.cards{grid-template-columns:1fr}}
+  .card{position:relative;text-align:left;cursor:pointer;padding:18px 16px 16px;min-height:172px;
+    background:linear-gradient(170deg,rgba(30,38,30,.97),rgba(10,14,11,.98));
+    border:1px solid rgba(232,180,90,.24);border-radius:3px;color:var(--ink);overflow:hidden;
+    transition:transform .1s,border-color .12s,box-shadow .12s}
+  .card:hover{transform:translateY(-3px);border-color:rgba(232,180,90,.75);box-shadow:0 14px 40px rgba(0,0,0,.6),0 0 0 1px rgba(232,180,90,.3)}
+  .card .idx{position:absolute;top:10px;right:12px;font-size:9px;letter-spacing:.2em;color:#6f766a}
+  .card .ico{font-size:24px;line-height:1;margin-bottom:12px;filter:drop-shadow(0 0 12px rgba(232,180,90,.35))}
+  .card h3{margin:0 0 8px;font-family:var(--display);font-size:17px;letter-spacing:.09em;text-transform:uppercase;color:var(--amber-soft)}
+  .card p{font-size:11px;line-height:1.65;color:#a9b0a0;margin:0}
+  .card .lv{position:absolute;bottom:12px;right:12px;font-size:9px;letter-spacing:.16em;color:#7f8a72}
+
+  /* lift floor picker */
+  #elevator .sheet{width:min(520px,100%)}
+  .floors{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0}
+  @media (max-width:400px){.floors{grid-template-columns:1fr}}
+  .floor-btn{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;cursor:pointer;
+    padding:14px 16px;color:var(--ink);border:1px solid rgba(232,180,90,.24);border-radius:3px;
+    background:linear-gradient(170deg,rgba(30,38,30,.97),rgba(10,14,11,.98));font-family:var(--mono);
+    transition:transform .1s,border-color .12s,box-shadow .12s}
+  .floor-btn b{font-family:var(--display);font-size:30px;line-height:.9;letter-spacing:.05em;color:var(--amber-soft)}
+  .floor-btn small{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:#9aa08f}
+  .floor-btn:hover{transform:translateY(-2px);border-color:rgba(232,180,90,.75);box-shadow:0 10px 28px rgba(0,0,0,.5)}
+  .floor-btn:active{transform:translateY(1px)}
+  .floor-btn.current{opacity:.46;cursor:default;border-style:dashed}
+  .floor-btn.current:hover{transform:none;box-shadow:none;border-color:rgba(232,180,90,.24)}
+  .floor-btn .now{margin-top:1px;font-size:8px;letter-spacing:.2em;text-transform:uppercase;color:var(--amber)}
+
+  #toasts{position:fixed;left:50%;top:max(14px,env(safe-area-inset-top));transform:translateX(-50%);
+    z-index:6;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none;width:min(92vw,520px)}
+  .toast{padding:8px 16px;font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;
+    background:rgba(9,13,10,.84);border:1px solid rgba(232,180,90,.3);border-left:2px solid var(--amber);
+    color:#ece6d6;animation:tin .22s ease-out;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+  @keyframes tin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+
+  #errLine{position:fixed;inset:0 0 auto 0;z-index:99;padding:10px 14px;display:none;
+    background:rgba(52,10,8,.97);color:#ffd8d2;font:700 11px/1.7 var(--mono);letter-spacing:.04em;white-space:pre-wrap}
+  .bootbar{margin-top:18px;height:2px;background:rgba(232,180,90,.18);overflow:hidden}
+  .bootbar i{display:block;height:100%;width:38%;background:var(--amber);animation:scanbar 1.1s infinite linear}
+  @keyframes scanbar{from{transform:translateX(-100%)}to{transform:translateX(320%)}}
+  .row-opt{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;
+    border-bottom:1px solid rgba(232,180,90,.12);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:#c8cbbe}
+  .seg{display:flex;border:1px solid rgba(232,180,90,.22);border-radius:2px;overflow:hidden}
+  .seg button{cursor:pointer;padding:7px 12px;background:transparent;border:0;border-right:1px solid rgba(232,180,90,.16);
+    color:#8d9487;font:700 10px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase}
+  .seg button:last-child{border-right:0}
+  .seg button.on{background:rgba(232,180,90,.92);color:#191408}
+  input[type=range]{-webkit-appearance:none;width:130px;height:2px;background:rgba(232,180,90,.3);outline:none}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;
+    background:var(--amber);cursor:pointer;box-shadow:0 0 10px rgba(232,180,90,.6)}
+  .tag{display:inline-block;font-size:9px;letter-spacing:.2em;padding:3px 7px;border:1px solid rgba(232,180,90,.3);color:var(--amber)}
+  .badge{position:absolute;top:-9px;right:12px;font-size:8.5px;letter-spacing:.16em;padding:2px 7px;
+    background:var(--blood);color:#ffe9e2;font-weight:700}
+
+  /* online co-op lobby */
+  .online-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
+  @media (max-width:560px){.online-grid{grid-template-columns:1fr}}
+  .online-box{border:1px solid rgba(232,180,90,.16);background:rgba(8,12,9,.6);padding:14px;border-radius:2px}
+  .online-box h3{margin:0 0 8px;font-family:var(--display);font-size:14px;letter-spacing:.14em;text-transform:uppercase;color:var(--amber-soft)}
+  .code-box{font-family:var(--mono);font-size:clamp(26px,7vw,38px);font-weight:800;letter-spacing:.26em;text-align:center;
+    padding:12px 8px 12px 14px;margin:12px 0;border:1px dashed rgba(232,180,90,.42);border-radius:2px;
+    color:var(--amber-soft);background:rgba(0,0,0,.35);text-shadow:0 0 22px rgba(232,180,90,.35)}
+  .code-label{display:block;margin:10px 0 6px;font-size:9px;letter-spacing:.22em;text-transform:uppercase;color:#8d9487}
+  .join-row{display:flex;gap:8px;align-items:stretch;margin:0 0 8px}
+  .join-row .btn{width:auto;flex:0 0 auto;margin:0}
+  .code-input{flex:1;min-width:0;background:rgba(0,0,0,.4);border:1px solid rgba(232,180,90,.3);border-radius:2px;
+    color:var(--amber-soft);font:800 20px/1 var(--mono);letter-spacing:.24em;text-transform:uppercase;
+    padding:12px 8px 12px 14px;text-align:center}
+  .code-input:focus{outline:none;border-color:var(--amber);box-shadow:0 0 0 1px rgba(232,180,90,.3)}
+  .code-input::placeholder{color:#5f665a}
+  .status-line{min-height:2.4em;margin:8px 0 10px;font-size:10px;line-height:1.5;letter-spacing:.08em;color:#aeb5a3}
+  .btn:disabled{opacity:.42;cursor:not-allowed;transform:none}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Rot and Ruin gameplay"></canvas>
+<div id="vignette"></div>
+<div id="scan"></div>
+<div id="toasts"></div>
+<div id="errLine" role="alert"></div>
+
+<!-- ============ TITLE ============ -->
+<section id="title" class="overlay">
+  <div class="sheet">
+    <p class="kicker">A survival shooter</p>
+    <h1 class="title">Rot <em>&amp;</em> Ruin</h1>
+    <p class="sub">The dead own the streets.<br />You own the night shift.</p>
+    <div class="rule"></div>
+    <button class="btn primary" data-act="play">
+      <span>Enter the ruins<small>Endless waves · 6 weapons · 11 horrors</small></span>
+      <span class="k">▶</span>
+    </button>
+    <button class="btn hidden" data-act="continue">
+      <span>Resume<small data-save-label>Resume the last run</small></span>
+      <span class="k">↺</span>
+    </button>
+    <button class="btn" data-act="coop">
+      <span>Online co-op<small>Two phones, two screens — host a room or join one</small></span>
+      <span class="k">2P</span>
+    </button>
+    <div class="row">
+      <button class="btn ghost" data-act="howto"><span>Field manual</span><span class="k">H</span></button>
+      <button class="btn ghost" data-act="settings"><span>Options</span><span class="k">O</span></button>
+    </div>
+    <div class="rule"></div>
+    <p class="muted" id="metaLine">No record yet. The street forgets nothing.</p>
+  </div>
+</section>
+
+<!-- ============ PAUSE ============ -->
+<section id="pause" class="overlay hidden">
+  <div class="sheet">
+    <p class="kicker">Holding position</p>
+    <h2>Paused</h2>
+    <div class="stats" id="pauseStats">
+      <div><b data-p="wave">1</b><span>Wave</span></div>
+      <div><b data-p="kills">0</b><span>Kills</span></div>
+      <div><b data-p="time">0:00</b><span>Survived</span></div>
+    </div>
+    <button class="btn primary" data-act="resume"><span>Resume</span><span class="k">ESC</span></button>
+    <button class="btn" data-act="settings"><span>Options</span></button>
+    <button class="btn danger" data-act="abandon"><span>Abandon run</span></button>
+  </div>
+</section>
+
+<!-- ============ DEATH ============ -->
+<section id="dead" class="overlay hidden">
+  <div class="sheet">
+    <p class="kicker" style="color:var(--blood)">Signal lost</p>
+    <h2 style="color:#e8c9bf">You joined the horde</h2>
+    <div class="stats">
+      <div><b data-d="wave">1</b><span>Wave reached</span></div>
+      <div><b data-d="kills">0</b><span>Kills</span></div>
+      <div><b data-d="time">0:00</b><span>Survived</span></div>
+    </div>
+    <p class="muted" data-d="verdict">The street keeps its count.</p>
+    <div class="rule"></div>
+    <button class="btn primary" data-act="retry"><span>Again</span><span class="k">R</span></button>
+    <button class="btn" data-act="title"><span>Back to the gate</span></button>
+  </div>
+</section>
+
+<!-- ============ LEVEL UP ============ -->
+<section id="levelup" class="overlay hidden">
+  <div class="sheet">
+    <div class="overlay-head">
+      <p class="kicker">Level <span data-lu="level">2</span></p>
+      <h2>Take something with you</h2>
+    </div>
+    <div class="cards" id="luCards"></div>
+  </div>
+</section>
+
+<!-- ============ LIFT ============ -->
+<section id="elevator" class="overlay hidden">
+  <div class="sheet">
+    <p class="kicker">Mercy General / Lift</p>
+    <h2>Choose a floor</h2>
+    <p class="muted">One stop, any floor. The current floor is marked.</p>
+    <div class="floors" id="elevatorFloors"></div>
+    <button class="btn ghost" data-act="elevator-cancel"><span>Stay on this floor</span><span class="k">ESC</span></button>
+  </div>
+</section>
+
+<!-- ============ HOW TO ============ -->
+<section id="howto" class="overlay hidden">
+  <div class="sheet">
+    <p class="kicker">Field manual</p>
+    <h2>Staying alive</h2>
+    <div class="keys">
+      <kbd>W A S D</kbd><span>Move — arrows work too in solo</span>
+      <kbd>Mouse</kbd><span>Aim, <b>hold</b> to fire</span>
+      <kbd>Shift</kbd><span>Sprint (burns stamina)</span>
+      <kbd>Space</kbd><span>Dodge roll — brief invulnerability</span>
+      <kbd>R</kbd><span>Reload</span>
+      <kbd>1–6</kbd><span>Pick a weapon directly</span>
+      <kbd>Tab</kbd><span>Cycle weapons — the wheel does the same</span>
+      <kbd>Q</kbd><span>Quick melee (silent, no ammo)</span>
+      <kbd>E</kbd><span>Use medkit — near a wall rack, buy its weapon · in the hospital, use doors and the lift</span>
+      <kbd>F</kbd><span>Flashlight</span>
+      <kbd>G</kbd><span>Toss a flare — lights a circle away from your beam</span>
+      <kbd>Esc</kbd><span>Pause</span>
+    </div>
+    <p class="muted" style="margin-top:14px">Co-op runs on two phones: one player hosts a room, the other joins with the code.</p>
+    <div class="rule"></div>
+    <h2 style="font-size:16px">Things the street teaches</h2>
+    <p><b style="color:var(--amber-soft)">Noise is a summons.</b> Gunfire carries. Suppressed kills with the knife do not. If the horde is turning toward you, stop shooting and move.</p>
+    <p><b style="color:var(--amber-soft)">Darkness is free cover.</b> Enemies see less at night, but so do you. Your flashlight cuts a cone — and gives you away. The clock runs through a full day; midnight is the darkest point. Toss a flare to light a circle where your beam cannot reach.</p>
+    <p><b style="color:var(--amber-soft)">Smoke breaks line of sight.</b> Everything but the Abomination loses you inside it.</p>
+    <p><b style="color:var(--amber-soft)">Some deaths are births.</b> A Ball Bag Behemoth bursts into 20 Skitters. Each Skitter runs on four claws, breaks for nearby cover, then flanks you around buildings and cars.</p>
+    <p><b style="color:var(--amber-soft)">The pack is faster than you.</b> Zombie Dogs are fast and fragile. They close the gap, crouch, then lunge. A clean burst drops one; a pack will tear you down.</p>
+    <p><b style="color:var(--amber-soft)">Kill streaks feed you.</b> Every level, pick one of three. Builds diverge fast.</p>
+    <p><b style="color:var(--amber-soft)">Dead men pay.</b> Every kill adds cash to your wallet. Wall racks on the buildings hold better weapons — stand at one and press the medkit key to buy. Open crates still hold ammo, medkits, grenades and flares.</p>
+    <div class="row"><button class="btn" data-act="back"><span>Back</span></button></div>
+  </div>
+</section>
+
+<!-- ============ SETTINGS ============ -->
+<section id="settings" class="overlay hidden">
+  <div class="sheet">
+    <p class="kicker">Options</p>
+    <h2>Calibrate</h2>
+    <div class="row-opt"><span>Graphics</span>
+      <div class="seg" data-set="quality"><button data-v="low">Low</button><button data-v="med">Medium</button><button data-v="high">High</button></div>
+    </div>
+    <div class="row-opt"><span>Sound</span>
+      <div class="seg" data-set="sound"><button data-v="off">Off</button><button data-v="on">On</button></div>
+    </div>
+    <div class="row-opt"><span>Volume</span><input type="range" id="volRange" min="0" max="100" value="80" />
+    </div>
+    <div class="row-opt"><span>Screen shake</span>
+      <div class="seg" data-set="shake"><button data-v="off">Off</button><button data-v="on">On</button></div>
+    </div>
+    <div class="row-opt"><span>Damage numbers</span>
+      <div class="seg" data-set="numbers"><button data-v="off">Off</button><button data-v="on">On</button></div>
+    </div>
+    <div class="row-opt"><span>Minimap</span>
+      <div class="seg" data-set="minimap"><button data-v="off">Off</button><button data-v="on">On</button></div>
+    </div>
+    <div class="row-opt"><span>FPS + frame time</span>
+      <div class="seg" data-set="fps"><button data-v="off">Off</button><button data-v="on">On</button></div>
+    </div>
+    <div class="rule"></div>
+    <div class="row">
+      <button class="btn" data-act="back"><span>Back</span></button>
+      <button class="btn danger" data-act="wipe"><span>Erase progress</span></button>
+    </div>
+    <p class="muted" style="margin-top:12px">Everything here is generated at boot — no downloads, no accounts, no tracking. Runs offline once loaded.</p>
+  </div>
+</section>
+
+<!-- ============ ONLINE CO-OP ============ -->
+<section id="coop" class="overlay hidden">
+  <div class="sheet">
+    <p class="kicker">Two bodies, one night</p>
+    <h2>Co-op breach</h2>
+    <p>Two ways to bring a second survivor. Play side by side on one device, or link two phones. Both screens show your own survivor and your own HUD.</p>
+    <div class="rule"></div>
+    <h3>Two players, one device</h3>
+    <p class="muted">Player one uses the mouse and the left hand keys. Player two uses a gamepad, or I J K L to move, the arrow keys to aim and / to fire.</p>
+    <button class="btn primary" data-act="coop-start">
+      <span>Breach with two<small>Second survivor spawns beside you</small></span><span class="k">▶</span>
+    </button>
+    <div class="rule"></div>
+    <h3>Two players, two phones</h3>
+    <div class="online-grid">
+      <div class="online-box">
+        <h3>Host a night</h3>
+        <p class="muted">Read the code to the other player. The host's phone runs the night.</p>
+        <button class="btn" id="onlineHostBtn" data-act="online-host">
+          <span>Host a room<small>Makes a 5-character code</small></span><span class="k">◎</span>
+        </button>
+        <div id="onlineHostPanel" class="hidden">
+          <div class="code-box" id="onlineCode">-----</div>
+          <p class="status-line" id="onlineStatus">Waiting for the other phone…</p>
+          <button class="btn primary" id="onlineStart" data-act="online-start" disabled>
+            <span>Start the night<small>Both phones drop in together</small></span><span class="k">▶</span>
+          </button>
+        </div>
+      </div>
+      <div class="online-box">
+        <h3>Join a night</h3>
+        <p class="muted">Type the code the host reads out.</p>
+        <label class="code-label" for="onlineCodeInput">Room code</label>
+        <div class="join-row">
+          <input id="onlineCodeInput" class="code-input" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE" inputmode="text" aria-label="Room code" />
+          <button class="btn" data-act="online-join"><span>Join</span><span class="k">→</span></button>
+        </div>
+        <p class="status-line" id="onlineJoinStatus">Enter the host’s 5-character code.</p>
+      </div>
+    </div>
+    <div class="rule"></div>
+    <p class="muted">Both phones need internet. The host's phone runs the shared night; the guest phone sends its controls and draws the same street. Either phone can pause. Upgrade picks wait for both players. If the link drops, the host's run freezes.</p>
+    <div class="row"><button class="btn" data-act="back"><span>Back</span></button></div>
+  </div>
+</section>
+
+<!-- ============ CONFIRM ============ -->
+<section id="confirm" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+  <div class="sheet">
+    <p class="kicker" style="color:var(--blood)">Hold on</p>
+    <h2 id="confirmTitle" data-confirm="title">Abandon this run?</h2>
+    <p id="confirmBody" data-confirm="body">The saved run will be deleted. This cannot be undone.</p>
+    <div class="row">
+      <button class="btn" data-act="confirm-no"><span data-confirm="no">Keep playing</span></button>
+      <button class="btn danger" data-act="confirm-yes"><span data-confirm="yes">Abandon run</span></button>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

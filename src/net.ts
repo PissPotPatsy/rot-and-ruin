@@ -1,0 +1,551 @@
+import Peer, { type DataConnection } from 'peerjs';
+import type { InputState } from './core';
+import type { SimEvent, SimState } from './sim/types';
+
+/* ============================================================
+   online co-op — the host phone owns the simulation, the guest
+   phone sends its input and draws the snapshots it gets back.
+   Both phones are separate screens; neither needs a server key.
+   ============================================================ */
+
+export const ONLINE_CODE_LEN = 5;
+const HOST_PREFIX = 'rotruin-';
+/** A data channel queue above this is behind: another full world only adds
+    latency, because the next tick carries fresher numbers anyway. */
+const MAX_QUEUED_BYTES = 256 * 1024;
+/** The guest never steps the sim, so its copy of the flow grid is empty. */
+const EMPTY_BYTES = new Uint8Array(0);
+/** A ping every second; four silent seconds closes a link that never reported dead. */
+const BEAT_MS = 1000;
+const STALL_MS = 4000;
+/** A link is stable once it has stayed open this long; only then reset retries. */
+const STABLE_MS = 10_000;
+
+const STUN: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+type PeerOptions = {
+  debug: number;
+  config?: RTCConfiguration;
+  host?: string;
+  port?: number;
+  path?: string;
+  secure?: boolean;
+  key?: string;
+};
+
+/**
+ * PeerJS brokers the introduction only; game data goes phone to phone. A TURN
+ * relay and a private broker are optional because the free broker has no SLA.
+ */
+function peerOptions(): PeerOptions {
+  const env = import.meta.env;
+  // With no TURN setting, leave the config out: PeerJS's own default is the
+  // known-good ICE setup. A TURN build must replace it and carry the default
+  // `sdpSemantics` over too.
+  const opts: PeerOptions = { debug: 0 };
+  const turn = (env.VITE_TURN_URL ?? '').split(',').map((s: string) => s.trim()).filter(Boolean);
+  if (turn.length > 0 && env.VITE_TURN_USER && env.VITE_TURN_PASS) {
+    const config = {
+      iceServers: [...STUN, { urls: turn, username: env.VITE_TURN_USER, credential: env.VITE_TURN_PASS }],
+      sdpSemantics: 'unified-plan'
+    };
+    opts.config = config as unknown as RTCConfiguration;
+  }
+  if (env.VITE_PEER_HOST) {
+    opts.host = env.VITE_PEER_HOST;
+    opts.port = Number(env.VITE_PEER_PORT) || 443;
+    opts.path = env.VITE_PEER_PATH || '/';
+    opts.secure = env.VITE_PEER_SECURE !== '0';
+    if (env.VITE_PEER_KEY) opts.key = env.VITE_PEER_KEY;
+  }
+  return opts;
+}
+
+/** Keep a room code to the five characters the lobby accepts. */
+export function normalizeCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, ONLINE_CODE_LEN);
+}
+
+/** A short code that is easy to read over the table and type on a phone. */
+export function makeRoomCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(ONLINE_CODE_LEN);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  let code = '';
+  for (const b of bytes) code += alphabet[b % alphabet.length];
+  return code;
+}
+
+function hostId(code: string): string {
+  return HOST_PREFIX + normalizeCode(code);
+}
+
+function errText(err: { type?: string }, fallback: string): string {
+  switch (err.type) {
+    case 'unavailable-id': return 'That room code is already in use. Go back and host again.';
+    case 'peer-unavailable': return 'No live room has that code. Check the code and try again.';
+    case 'network':
+    case 'server-error':
+    case 'socket-error':
+    case 'socket-closed':
+      return 'The link service is unreachable. Check both phones have internet.';
+    case 'browser-incompatible':
+      return 'This browser cannot make a direct phone link.';
+    default: return fallback;
+  }
+}
+
+/* ---------------- messages ---------------- */
+
+export type HostMessage =
+  | { t: 'start'; seed: number; st: SimState }
+  | { t: 'state'; st: SimState; events: SimEvent[] }
+  | { t: 'pause'; on: boolean }
+  | { t: 'away'; on: boolean }
+  | { t: 'ping' };
+
+export type GuestMessage =
+  | { t: 'input'; input: InputState }
+  | { t: 'perk'; id: string }
+  | { t: 'pause'; on: boolean }
+  | { t: 'elevator' }
+  | { t: 'floor'; floor: number }
+  | { t: 'retry' }
+  | { t: 'away'; on: boolean }
+  | { t: 'ping' };
+
+export interface HostCallbacks {
+  /** the guest phone has finished the direct link */
+  onReady: () => void;
+  onInput: (input: InputState) => void;
+  onPerk: (id: string) => void;
+  /** the guest is at the lift and wants to pick a floor */
+  onElevator: () => void;
+  onFloor: (floor: number) => void;
+  onRetry: () => void;
+  onPauseRequest: (on: boolean) => void;
+  onDisconnect: () => void;
+  onError: (message: string) => void;
+}
+
+export interface GuestCallbacks {
+  onConnected: () => void;
+  /** a live link closed and the guest is trying the same room code again */
+  onReconnecting?: () => void;
+  onStart: (state: SimState) => void;
+  onState: (state: SimState, events: SimEvent[]) => void;
+  onPause: (on: boolean) => void;
+  onDisconnect: () => void;
+  onError: (message: string) => void;
+}
+
+/** The guest draws but never steps, so the AI flow grid is host-only, and the
+    seeded blood is rebuilt on the guest from the seed. */
+export function hostSnapshot(st: SimState): SimState {
+  return { ...st, flow: EMPTY_BYTES, decals: st.decals.slice(st.ambient ?? 0) };
+}
+
+/* ---------------- host phone ---------------- */
+
+export class OnlineHost {
+  readonly code: string;
+  private peer: Peer;
+  private conn: DataConnection | null = null;
+  private opened = false;
+  private lastRecv = 0;
+  private beatT: ReturnType<typeof setInterval> | null = null;
+  private selfAway = false;
+  private peerAway = false;
+
+  constructor(code: string, private cb: HostCallbacks) {
+    this.code = normalizeCode(code);
+    this.peer = new Peer(hostId(this.code), peerOptions());
+    this.peer.on('connection', (conn) => this.accept(conn));
+    this.peer.on('error', (err) => this.cb.onError(errText(err, 'Could not open the room.')));
+    this.peer.on('disconnected', () => {
+      try { this.peer.reconnect(); } catch { /* the error path reports it */ }
+    });
+  }
+
+  get connected(): boolean {
+    return !!this.conn && this.opened;
+  }
+
+  private accept(conn: DataConnection): void {
+    if (this.conn) {
+      // a half-dead link may still be in the slot; a live one keeps it
+      if (this.conn.open) {
+        try { conn.close(); } catch { /* already gone */ }
+        return;
+      }
+      try { this.conn.close(); } catch { /* already gone */ }
+      this.stopBeat();
+      this.conn = null;
+      this.opened = false;
+    }
+    this.conn = conn;
+    conn.on('open', () => {
+      if (this.conn !== conn) return;
+      this.opened = true;
+      this.peerAway = false;
+      this.startBeat();
+      if (this.selfAway) this.send({ t: 'away', on: true });
+      this.cb.onReady();
+    });
+    conn.on('data', (raw) => {
+      if (this.conn !== conn) return;
+      this.lastRecv = performance.now();
+      this.message(raw);
+    });
+    conn.on('close', () => {
+      if (this.conn !== conn) return;
+      this.stopBeat();
+      this.opened = false;
+      this.conn = null;
+      this.cb.onDisconnect();
+    });
+    conn.on('error', (err) => {
+      if (this.conn !== conn) return;
+      this.cb.onError(errText(err as { type?: string }, 'The guest link failed.'));
+      this.fail();
+    });
+  }
+
+  private message(raw: unknown): void {
+    if (!raw || typeof raw !== 'object') return;
+    const m = raw as Partial<GuestMessage>;
+    if (m.t === 'away' && typeof m.on === 'boolean') {
+      this.peerAway = m.on;
+      if (!m.on) this.lastRecv = performance.now();
+    } else if (m.t === 'input' && m.input) this.cb.onInput(m.input);
+    else if (m.t === 'perk' && typeof m.id === 'string') this.cb.onPerk(m.id);
+    else if (m.t === 'pause' && typeof m.on === 'boolean') this.cb.onPauseRequest(m.on);
+    else if (m.t === 'elevator') this.cb.onElevator();
+    else if (m.t === 'floor' && typeof m.floor === 'number' && Number.isFinite(m.floor)) this.cb.onFloor(Math.floor(m.floor));
+    else if (m.t === 'retry') this.cb.onRetry();
+  }
+
+  /** Tell the partner when this page is hidden, so it waits instead of dropping. */
+  setAway(on: boolean): void {
+    if (this.selfAway === on) return;
+    this.selfAway = on;
+    if (!on) this.lastRecv = performance.now();
+    this.send({ t: 'away', on });
+  }
+
+  /** Tell the guest that the run exists and send the first full state. */
+  start(seed: number, st: SimState): boolean {
+    return this.send({ t: 'start', seed, st: hostSnapshot(st) });
+  }
+
+  /** The host owns the only simulation; this is the guest's whole view. */
+  sendState(st: SimState, events: SimEvent[]): void {
+    const conn = this.conn;
+    if (!conn || !this.opened) return;
+    // drop a frame rather than queue seconds of stale worlds on a slow link
+    const dc = conn.dataChannel;
+    if (dc && dc.bufferedAmount > MAX_QUEUED_BYTES) return;
+    this.send({ t: 'state', st: hostSnapshot(st), events });
+  }
+
+  sendPause(on: boolean): void {
+    this.send({ t: 'pause', on });
+  }
+
+  destroy(): void {
+    this.stopBeat();
+    try { this.conn?.close(); } catch { /* already gone */ }
+    try { this.peer.destroy(); } catch { /* already gone */ }
+    this.conn = null;
+    this.opened = false;
+  }
+
+  /** A dead link can stay half-open on a sleeping phone; a ping finds it. */
+  private startBeat(): void {
+    this.stopBeat();
+    this.lastRecv = performance.now();
+    this.beatT = setInterval(() => {
+      if (!this.opened || !this.conn || this.selfAway || this.peerAway) return;
+      if (performance.now() - this.lastRecv > STALL_MS) {
+        this.fail();
+        return;
+      }
+      try { this.conn.send({ t: 'ping' }); } catch { /* close/fail reports it */ }
+    }, BEAT_MS);
+  }
+
+  private stopBeat(): void {
+    if (this.beatT !== null) clearInterval(this.beatT);
+    this.beatT = null;
+  }
+
+  private fail(): void {
+    this.stopBeat();
+    const conn = this.conn;
+    this.opened = false;
+    this.conn = null;
+    try { conn?.close(); } catch { /* already gone */ }
+    this.cb.onDisconnect();
+  }
+
+  private send(m: HostMessage): boolean {
+    if (!this.conn || !this.opened) return false;
+    try {
+      this.conn.send(m);
+      return true;
+    } catch {
+      this.cb.onError('The phone link dropped a message.');
+      this.fail();
+      return false;
+    }
+  }
+}
+
+/* ---------------- guest phone ---------------- */
+
+export class OnlineGuest {
+  private peer: Peer;
+  private conn: DataConnection | null = null;
+  private opened = false;
+  private destroyed = false;
+  private tries = 0;
+  private everOpened = false;
+  private noticed = false;
+  private lastRecv = 0;
+  private openedAt = 0;
+  private selfAway = false;
+  private peerAway = false;
+  private retryT: ReturnType<typeof setTimeout> | null = null;
+  private attemptT: ReturnType<typeof setTimeout> | null = null;
+  private beatT: ReturnType<typeof setInterval> | null = null;
+  private readonly code: string;
+
+  constructor(code: string, private cb: GuestCallbacks) {
+    this.code = normalizeCode(code);
+    this.peer = new Peer(peerOptions());
+    this.peer.on('open', () => {
+      this.tries = 0;
+      this.connect();
+    });
+    this.peer.on('error', (err) => {
+      const type = (err as { type?: string }).type;
+      if (type !== 'peer-unavailable') {
+        this.cb.onError(errText(err, 'Could not join the room.'));
+        return;
+      }
+      // PeerJS leaves the pending connection open for this error, so the
+      // attempt has to be closed here or the retry chain never advances
+      if (!this.everOpened) this.cb.onError(errText(err, 'Could not join the room.'));
+      const conn = this.conn;
+      if (!conn) {
+        if (this.retryT === null) this.retry();
+        return;
+      }
+      this.opened = false;
+      this.conn = null;
+      if (this.attemptT !== null) clearTimeout(this.attemptT);
+      this.attemptT = null;
+      this.stopBeat();
+      try { conn.close(); } catch { /* already gone */ }
+      this.retry();
+    });
+    this.peer.on('disconnected', () => {
+      try { this.peer.reconnect(); } catch { /* the error path reports it */ }
+    });
+  }
+
+  private connect(): void {
+    if (this.destroyed || this.conn) return;
+    // binary packs the whole state and splits it into 16 KB chunks on its
+    // own; the JSON channel rejects anything over one chunk
+    let conn: DataConnection;
+    try {
+      conn = this.peer.connect(hostId(this.code), { reliable: true, serialization: 'binary' });
+    } catch {
+      this.retry();
+      return;
+    }
+    this.conn = conn;
+    if (this.attemptT !== null) clearTimeout(this.attemptT);
+    // a slow mobile handshake must finish before the next try
+    this.attemptT = setTimeout(() => {
+      this.attemptT = null;
+      if (this.conn !== conn) return;
+      this.opened = false;
+      this.conn = null;
+      this.stopBeat();
+      try { conn.close(); } catch { /* already gone */ }
+      this.retry();
+    }, 5000);
+    conn.on('open', () => {
+      if (this.conn !== conn) return;
+      if (this.attemptT !== null) clearTimeout(this.attemptT);
+      this.attemptT = null;
+      this.opened = true;
+      this.everOpened = true;
+      this.noticed = false;
+      this.openedAt = performance.now();
+      this.peerAway = false;
+      this.startBeat();
+      if (this.selfAway) this.send({ t: 'away', on: true });
+      this.cb.onConnected();
+    });
+    conn.on('data', (raw) => {
+      if (this.conn !== conn) return;
+      this.lastRecv = performance.now();
+      this.message(raw);
+    });
+    conn.on('close', () => {
+      if (this.conn !== conn) return;
+      if (this.attemptT !== null) clearTimeout(this.attemptT);
+      this.attemptT = null;
+      this.stopBeat();
+      this.opened = false;
+      this.conn = null;
+      this.retry();
+    });
+    conn.on('error', (err) => {
+      if (this.conn !== conn) return;
+      this.cb.onError(errText(err as { type?: string }, 'The host link failed.'));
+      if (this.attemptT !== null) clearTimeout(this.attemptT);
+      this.attemptT = null;
+      this.stopBeat();
+      this.opened = false;
+      this.conn = null;
+      try { conn.close(); } catch { /* already gone */ }
+      this.retry();
+    });
+  }
+
+  /** A dead link can stay half-open on a sleeping phone; a ping finds it. */
+  private startBeat(): void {
+    this.stopBeat();
+    this.lastRecv = performance.now();
+    this.beatT = setInterval(() => {
+      if (!this.opened || !this.conn || this.selfAway || this.peerAway) return;
+      if (performance.now() - this.lastRecv > STALL_MS) {
+        const conn = this.conn;
+        this.opened = false;
+        this.conn = null;
+        this.stopBeat();
+        try { conn.close(); } catch { /* already gone */ }
+        this.retry();
+        return;
+      }
+      try { this.conn.send({ t: 'ping' }); } catch { /* close/error reports it */ }
+    }, BEAT_MS);
+  }
+
+  private stopBeat(): void {
+    if (this.beatT !== null) clearInterval(this.beatT);
+    this.beatT = null;
+  }
+
+  /** A closed link gets six tries at the same room before it gives up. */
+  private retry(): void {
+    if (this.destroyed || this.retryT !== null) return;
+    this.stopBeat();
+    // a link that stayed up resets the budget; a link that flaps does not
+    if (this.openedAt > 0 && performance.now() - this.openedAt >= STABLE_MS) {
+      this.tries = 0;
+      this.openedAt = 0;
+    }
+    if (this.tries >= 6) {
+      this.cb.onDisconnect();
+      return;
+    }
+    this.tries++;
+    // one notice per drop, not one per attempt; an initial bad code has no
+    // lost link to announce
+    if (this.everOpened && !this.noticed) {
+      this.noticed = true;
+      this.cb.onReconnecting?.();
+    }
+    this.retryT = setTimeout(() => {
+      this.retryT = null;
+      if (this.destroyed) return;
+      if (!this.peer.open) {
+        try { this.peer.reconnect(); } catch { /* the next try reports it */ }
+      }
+      this.connect();
+    }, Math.min(400 * 2 ** (this.tries - 1), 5000));
+  }
+
+  private message(raw: unknown): void {
+    if (!raw || typeof raw !== 'object') return;
+    const m = raw as Partial<HostMessage>;
+    if (m.t === 'away' && typeof m.on === 'boolean') {
+      this.peerAway = m.on;
+      if (!m.on) this.lastRecv = performance.now();
+    } else if (m.t === 'start' && m.st) this.cb.onStart(m.st);
+    else if (m.t === 'state' && m.st) this.cb.onState(m.st, m.events ?? []);
+    else if (m.t === 'pause' && typeof m.on === 'boolean') this.cb.onPause(m.on);
+  }
+
+  /** Tell the partner when this page is hidden, so it waits instead of dropping. */
+  setAway(on: boolean): void {
+    if (this.selfAway === on) return;
+    this.selfAway = on;
+    if (!on) this.lastRecv = performance.now();
+    this.send({ t: 'away', on });
+  }
+
+  sendInput(input: InputState): void {
+    // Stale input is worthless: the host applies the next message anyway. Drop
+    // it instead of growing a queue the host will read seconds late.
+    const dc = this.conn?.dataChannel;
+    if (dc && dc.bufferedAmount > MAX_QUEUED_BYTES) return;
+    this.send({ t: 'input', input });
+  }
+
+  sendPerk(id: string): void {
+    this.send({ t: 'perk', id });
+  }
+
+  requestPause(on: boolean): void {
+    this.send({ t: 'pause', on });
+  }
+
+  requestRetry(): void {
+    this.send({ t: 'retry' });
+  }
+
+  requestElevator(): void {
+    this.send({ t: 'elevator' });
+  }
+
+  sendFloor(floor: number): void {
+    this.send({ t: 'floor', floor });
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.stopBeat();
+    if (this.retryT !== null) clearTimeout(this.retryT);
+    this.retryT = null;
+    if (this.attemptT !== null) clearTimeout(this.attemptT);
+    this.attemptT = null;
+    try { this.conn?.close(); } catch { /* already gone */ }
+    try { this.peer.destroy(); } catch { /* already gone */ }
+    this.conn = null;
+    this.opened = false;
+  }
+
+  private send(m: GuestMessage): boolean {
+    if (!this.conn || !this.opened) return false;
+    try {
+      this.conn.send(m);
+      return true;
+    } catch {
+      this.cb.onError('The phone link dropped a message.');
+      this.stopBeat();
+      this.opened = false;
+      const conn = this.conn;
+      this.conn = null;
+      try { conn?.close(); } catch { /* already gone */ }
+      this.retry();
+      return false;
+    }
+  }
+}

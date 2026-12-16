@@ -1,0 +1,32 @@
+{
+  "name": "rot-and-ruin",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "description": "Rot & Ruin — a top-down survival shooter with a deterministic simulation and a lighting-driven Canvas2D renderer.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc --noEmit && npm run typecheck:scripts",
+    "typecheck:scripts": "tsc -p tsconfig.scripts.json",
+    "test": "node scripts/cycles.mjs && esbuild scripts/frame.ts --bundle --platform=node --format=esm --target=node20 --outfile=.tmp/frame.mjs && node scripts/runframes.mjs save && node scripts/runframes.mjs coop && node scripts/runframes.mjs wall && node scripts/runframes.mjs light && node scripts/runframes.mjs flare && node scripts/runframes.mjs behemoth && node scripts/runframes.mjs dog && node scripts/runframes.mjs reach && node scripts/runframes.mjs hospital && node scripts/runframes.mjs baby && node scripts/runframes.mjs interior && node scripts/runframes.mjs interiorbatch && node scripts/runframes.mjs interiorbatch2 && node scripts/runframes.mjs housewalk && node scripts/runframes.mjs walkin && node scripts/runframes.mjs stairshots && node scripts/runframes.mjs visibility && node scripts/runframes.mjs generation && node scripts/runframes.mjs town && node scripts/runframes.mjs layout && node scripts/runframes.mjs layoutshots && node scripts/runframes.mjs transition && node scripts/runframes.mjs perf && node scripts/runframes.mjs equivalence && node scripts/runframes.mjs lifecycle && node scripts/runframes.mjs audio && node scripts/runframes.mjs impact && node scripts/runframes.mjs frontage && node scripts/runframes.mjs feeding && node scripts/runframes.mjs corpse && node scripts/runframes.mjs online",
+    "bench": "esbuild scripts/bench.ts --bundle --platform=node --format=esm --target=node20 --outfile=.tmp/bench.mjs && node scripts/runframes.mjs bench",
+    "feedshots": "esbuild scripts/frame.ts --bundle --platform=node --format=esm --target=node20 --outfile=.tmp/frame.mjs && node scripts/runframes.mjs feedingshots && node scripts/feedingGif.mjs && rm -f .tmp/frame.mjs",
+    "corpseshots": "esbuild scripts/frame.ts --bundle --platform=node --format=esm --target=node20 --outfile=.tmp/frame.mjs && node scripts/runframes.mjs corpseshots && node scripts/corpseSheet.mjs",
+    "corridorshots": "esbuild scripts/frame.ts --bundle --platform=node --format=esm --target=node20 --outfile=.tmp/frame.mjs && node scripts/runframes.mjs corridorshots",
+    "stairshots": "esbuild scripts/frame.ts --bundle --platform=node --format=esm --target=node20 --outfile=.tmp/frame.mjs && node scripts/runframes.mjs stairshots"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "@types/node": "^24.19.4",
+    "esbuild": "^0.25.12",
+    "gifenc": "^1.0.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.3.5",
+    "vite-plugin-singlefile": "^2.2.0"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5"
+  }
+}

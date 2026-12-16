@@ -1,0 +1,9 @@
+node_modules/
+.tmp/
+shots/
+audit/
+upstream/
+*.local
+.DS_Store
+# portable copy of an unpushed branch (a bundle is the only transport)
+*.bundle
