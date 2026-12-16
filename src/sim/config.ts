@@ -253,7 +253,7 @@ export const PERKS: PerkDef[] = [
   { id: 'blast', name: 'Demolitionist', icon: '✷', max: 3, desc: '+30% explosive damage and radius.' },
   { id: 'grit', name: 'Grit', icon: '⛨', max: 4, desc: 'Take 8% less damage.' },
   { id: 'pierce', name: 'Overpenetration', icon: '⇢', max: 3, desc: 'Bullets punch through one more body.' },
-  { id: 'quiet', name: 'Muffled', icon: '◌', max: 3, desc: 'Gunfire carries 35% less far.' },
+  { id: 'quiet', name: 'Muffled', icon: '◌', max: 3, desc: 'Gunfire and running feet carry 35% less far.' },
   { id: 'nades', name: 'Bandolier', icon: '◉', max: 3, desc: '+1 throwable per resupply, +2 reserve.' }
 ];
 

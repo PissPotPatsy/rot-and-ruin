@@ -1,7 +1,7 @@
 import { dist } from '../core';
 import { STEP } from './config';
 import type { PlayerInput, SimState, SimEvent, World } from './types';
-import { updateClouds, updateFlares, updateGrenades, updatePickups, updateProjectiles, stepPlayer } from './act';
+import { updateClouds, updateFlares, updateGrenades, updatePickups, updateProjectiles, setNoiseWorld, stepPlayer } from './act';
 import { updateDirector, updateEnemies, updateFeeding, updateTurns } from './ai';
 import { buildFlow, resolveCircle } from './world';
 import { perf } from './perf';
@@ -22,6 +22,7 @@ const IDLE_INPUT: PlayerInput = {
 export function step(st: SimState, world: World, inputs: PlayerInput[], dt = STEP): void {
   if (st.over || st.paused) return;
   st.tick++;
+  setNoiseWorld(world);
   st.time += dt;
   tickPhase(st);
   // indoors the clock is irrelevant: a hospital or an upper floor is always dark

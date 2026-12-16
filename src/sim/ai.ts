@@ -401,11 +401,32 @@ function skitterFlank(world: World, e: EnemyState, p: PlayerState, side: number)
    the horde
    ============================================================ */
 
-export function updateEnemies(st: SimState, world: World, dt: number): void {
+/** A zombie this far from every living player thinks every LOD_EVERY steps
+    instead of every step, with that many steps' worth of time at once. It is
+    well off every screen, so the coarser steps are never seen; it goes back to
+    full rate as soon as it comes within range. Bosses always run at full rate. */
+const LOD_R = 1600;
+const LOD_EVERY = 4;
+
+export function updateEnemies(st: SimState, world: World, stepDt: number): void {
   const grid = buildEnemyGrid(st);
+  const lodR2 = LOD_R * LOD_R;
 
   for (const e of snapshotEnemies(st)) {
     if (e.hp <= 0) continue;
+    let dt = stepDt;
+    if (!e.boss) {
+      let near = Infinity;
+      for (const q of st.players) {
+        if (!q.alive) continue;
+        const d2 = (q.x - e.x) * (q.x - e.x) + (q.y - e.y) * (q.y - e.y);
+        if (d2 < near) near = d2;
+      }
+      if (near > lodR2) {
+        if ((st.tick + e.id) % LOD_EVERY !== 0) continue;
+        dt = stepDt * LOD_EVERY;
+      }
+    }
     e.flash = Math.max(0, e.flash - dt);
     e.atkCd = Math.max(0, e.atkCd - dt);
     e.abilityCd = Math.max(0, e.abilityCd - dt);

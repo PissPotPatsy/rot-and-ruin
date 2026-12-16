@@ -6,7 +6,7 @@
 import { createState, createWalkinState, getWorld, walkinStairSpawns, registerWorld } from '../src/sim/state';
 import { step } from '../src/sim/step';
 import { spawnEnemy } from '../src/sim/spawn';
-import { alertNoise, choosePerk } from '../src/sim/act';
+import { alertNoise, choosePerk, explode, SPRINT_NOISE } from '../src/sim/act';
 import { buildRunSave, resumeRun } from '../src/sim/save';
 import { blocked, buildingAt } from '../src/sim/world';
 import { carryFollowers, placeSurvivors, updateSurvivors } from '../src/sim/survivors';
@@ -548,6 +548,40 @@ function senseCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']
     metrics.smellThroughWall = e.aware > 0.6;
     if (e.aware > 0.6) bad.push('a zombie behind a wall still smelled the player');
   }
+  // explosions are heard; walking is silent; running is heard nearby
+  const st4 = setup();
+  const boom = spawnEnemy(st4, 'shambler', mid.x, mid.y);
+  boom.aware = 0;
+  explode(st4, mid.x + 900, mid.y, 178, 0, 'frag', -1, false);
+  metrics.explosionHeard900 = boom.aware > 0;
+  if (!(boom.aware > 0)) bad.push('a frag blast 900 px away was not heard');
+  const feet = (sprint: boolean): number => {
+    const s5 = setup();
+    const pl5 = s5.players[0];
+    pl5.hp = pl5.maxHp = 1e9;
+    pl5.x = mid.x;
+    pl5.y = mid.y;
+    const z = spawnEnemy(s5, 'shambler', mid.x, mid.y + (SPRINT_NOISE - 60));
+    z.speed = 0;
+    // the zombie stands in smoke, so it cannot see: only a noise can wake it
+    s5.clouds.push({ id: 999999, kind: 'smoke', x: z.x, y: z.y, r: 90, life: 99, max: 99, dps: 0, seed: 1 } as SimState['clouds'][number]);
+    let heard = 0;
+    for (let i = 0; i < 90; i++) {
+      settle(s5);
+      z.aware = 0;
+      const inp = { ...emptyInput(0), mx: i % 40 < 20 ? 1 : -1, sprint };
+      step(s5, world, [inp]);
+      s5.events.length = 0;
+      if (z.aware > 0) heard++;
+    }
+    return heard;
+  };
+  const walkHeard = feet(false);
+  const runHeard = feet(true);
+  metrics.footstepsWalk = walkHeard;
+  metrics.footstepsRun = runHeard;
+  if (runHeard === 0) bad.push('running feet were never heard');
+  if (walkHeard !== 0) bad.push(`walking was heard ${walkHeard} times`);
   for (const m of bad) fail(`sense: ${m}`);
 }
 

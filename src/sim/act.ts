@@ -313,7 +313,20 @@ function fireWeapon(st: SimState, p: PlayerState, assist: boolean, world?: World
     keeps this share of its reach. */
 export const SHELL_MUFFLE = 0.25;
 
-export function alertNoise(st: SimState, x: number, y: number, radius: number, world?: World): void {
+/** The town the current step runs in, so every noise can be muffled by walls
+    without threading the world through every caller. Set by step(). */
+let noiseWorld: World | null = null;
+export function setNoiseWorld(world: World | null): void {
+  noiseWorld = world;
+}
+
+/** How far running footsteps carry; walking makes no sound. */
+export const SPRINT_NOISE = 320;
+/** Explosions carry this many times their blast radius, up to EXPLOSION_NOISE_MAX. */
+const EXPLOSION_NOISE = 8;
+const EXPLOSION_NOISE_MAX = 1600;
+
+export function alertNoise(st: SimState, x: number, y: number, radius: number, world: World | null = noiseWorld): void {
   if (radius <= 0) return;
   const r2 = radius * radius;
   // the building the noise starts in, if any; a zombie in another space only
@@ -503,6 +516,10 @@ export function stepPlayer(st: SimState, world: World, p: PlayerState, input: Pl
   }
 
   if (sprinting) {
+    // running feet are heard nearby, a few times a second; walking is silent
+    if ((st.tick + p.slot * 9) % 18 === 0 && Math.hypot(p.vx, p.vy) > 60) {
+      alertNoise(st, p.x, p.y, SPRINT_NOISE * derived(p).quiet, world);
+    }
     p.stamina = Math.max(0, p.stamina - STAMINA_DRAIN * dt);
     p.staminaWait = STAMINA_WAIT;
   } else {
@@ -788,6 +805,8 @@ export function explode(
   addEvent(st, source
     ? { t: 'explode', x, y, r: radius, kind, source }
     : { t: 'explode', x, y, r: radius, kind });
+  // a blast is heard far further than it reaches
+  alertNoise(st, x, y, Math.min(EXPLOSION_NOISE_MAX, radius * EXPLOSION_NOISE));
   addDecal(st, x, y, radius * 0.34, 'burn', 0.4);
   for (const e of [...st.enemies]) {
     const d2 = dist2(e.x, e.y, x, y);
