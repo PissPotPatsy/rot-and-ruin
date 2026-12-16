@@ -1,6 +1,6 @@
 import { clamp, writeRun } from '../core';
 import type { RunPartnerSave, RunPendingSave, RunSave, RunWeaponSave } from '../core';
-import { ENEMIES, FLARE_MAX, PERKS_BY_ID, WEAPONS, WORLD_H, WORLD_W } from './config';
+import { ENEMIES, FLARE_MAX, LURE_MAX, PERKS_BY_ID, WEAPONS, WORLD_H, WORLD_W } from './config';
 import { applySoldWalls, createState, starterArsenal, tickPhase } from './state';
 import type { PlayerState, SimState, WeaponSlot } from './types';
 
@@ -23,7 +23,8 @@ export function capturePartner(st: SimState): RunPartnerSave | undefined {
     alive: p.alive,
     x: p.x,
     y: p.y,
-    flares: p.flares
+    flares: p.flares,
+    lures: p.lures
   };
 }
 
@@ -53,7 +54,7 @@ export function buildRunSave(st: SimState): RunSave {
       : undefined,
     player: {
       x: p.x, y: p.y, hp: p.hp, maxHp: p.maxHp, staminaMax: p.staminaMax,
-      level: p.level, xp: p.xp, medkits: p.medkits, flares: p.flares, cash: p.cash, cur: p.cur,
+      level: p.level, xp: p.xp, medkits: p.medkits, flares: p.flares, lures: p.lures, cash: p.cash, cur: p.cur,
       arsenal: p.arsenal.map((w) => ({ id: w.id, mag: w.mag, reserve: w.reserve })),
       perks: { ...p.perks }
     }
@@ -130,6 +131,7 @@ export function resumeRun(save: RunSave): SimState {
   p.xp = Math.max(0, Math.floor(save.player.xp));
   p.medkits = clamp(Math.floor(save.player.medkits), 0, 5);
   p.flares = clamp(Math.floor(Number.isFinite(save.player.flares) ? save.player.flares! : p.flares), 0, FLARE_MAX);
+  if (Number.isFinite(save.player.lures)) p.lures = clamp(Math.floor(save.player.lures!), 0, LURE_MAX);
   p.cash = Math.max(0, Math.floor(save.player.cash ?? 0));
   const clean = cleanArsenal(save.player.arsenal);
   p.arsenal = clean.slots;
@@ -178,6 +180,7 @@ export function restorePartner(p: PlayerState, save?: RunPartnerSave): void {
   p.stamina = clamp(Number.isFinite(save.stamina) ? Math.floor(save.stamina!) : p.stamina, 0, p.staminaMax);
   p.medkits = clamp(Number.isFinite(save.medkits) ? Math.floor(save.medkits!) : p.medkits, 0, 5);
   p.flares = clamp(Math.floor(Number.isFinite(save.flares) ? save.flares! : p.flares), 0, FLARE_MAX);
+  if (Number.isFinite(save.lures)) p.lures = clamp(Math.floor(save.lures!), 0, LURE_MAX);
   if (!p.alive) p.hp = 0;
   else p.hp = Math.max(1, p.hp);
 }

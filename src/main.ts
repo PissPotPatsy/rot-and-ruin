@@ -72,6 +72,8 @@ export class Game {
   private pendingFloor: number | null = null;
   private elevatorT: ReturnType<typeof setTimeout> | null = null;
   private netT = 0;
+  /** beat clock for beeping noisemakers */
+  private lureT = 0;
   /** Host events since the last snapshot went out. The host sends 15 times a
       second but steps far more often; without this the guest only heard the
       shots, hits and deaths of the one frame that happened to be sent. */
@@ -189,7 +191,7 @@ export class Game {
     Object.assign(g, {
       audio, state, world, coop,
       growlT: 999, heartT: 0, breathT: 0, stepT: 999, step2T: 0, doorT: 0, indoor: false, zone: 'street',
-      enemyStates: new Map(), stateCueT: 0, smoother: new GuestSmoother(), netEvents: []
+      enemyStates: new Map(), stateCueT: 0, smoother: new GuestSmoother(), netEvents: [], lureT: 0
     });
     return g;
   }
@@ -1048,6 +1050,18 @@ export class Game {
       this.stepT = speed > 280 ? 0.255 : 0.43;
       const surface = floorAt(this.world, p.x, p.y);
       this.audio.playDirect(`step:${surface}`, 0, indoors, speed > 280);
+    }
+    // Beeping noisemakers: twice a second, panned and faded by distance.
+    this.lureT -= dt;
+    if (this.lureT <= 0) {
+      this.lureT = 0.5;
+      for (const f of st.flares) {
+        if (!f.lure || f.life <= 0) continue;
+        const dx = f.x - p.x;
+        const dy = f.y - p.y;
+        if (Math.hypot(dx, dy) > 1400) continue;
+        this.audio.lureBeep(panForEvent(dx), nearGainForEvent(dx, dy));
+      }
     }
     // A second survivor on the same device or on the phone must be heard.
     // This shipping per-frame helper selects the other slot, reads its room

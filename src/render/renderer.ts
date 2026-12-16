@@ -3,6 +3,7 @@ import type { TouchUI } from '../input';
 import { WEAPONS, flashlightPower } from '../sim/config';
 import type { EnemyState, Flare, Lamp, PlayerState, SimEvent, SimState, World, WorldRect } from '../sim/types';
 import { blocked } from '../sim/world';
+import { gunShop } from '../sim/loot';
 import { insideRect, isRotated } from '../sim/geom';
 import { getAtlas, grainOffset, type Atlas } from './atlas';
 import { Lighting, ceilingPoolReach, type Light } from './light';
@@ -15,13 +16,24 @@ import { QualityFallback, STAGES, type Quality } from './quality';
 import {
   drawBarrel, drawBuildingGlow, drawCloud, drawCrate, drawFeedMarks, drawJunk,
   drawFlare, drawLamp, drawPickup, drawRemains, drawStreetLamps,
-  drawWeaponWall, lampLight, type View
+  drawWeaponWall, drawFloorWeapon, lampLight, type View
 } from './props';
 
 /** Framebuffer ceiling in device pixels: keeps high-DPI windows off the frame budget. */
 const MAX_PIXELS = 2600000;
 /** Above this many enemies on screen, only the nearest few keep the full rig. */
 const DENSE_HORDE = 55;
+/** The gun shop of each street world, found once. */
+const GUN_SHOP = new WeakMap<World, WorldRect | null>();
+function gunShopOf(world: World): WorldRect | null {
+  let s = GUN_SHOP.get(world);
+  if (s === undefined) {
+    s = gunShop(world);
+    GUN_SHOP.set(world, s);
+  }
+  return s;
+}
+
 /** Street buildings with rooms, per world, for the "is anyone inside" test. */
 const ROOMED = new WeakMap<World, WorldRect[]>();
 function buildingAt(world: World, x: number, y: number): WorldRect | null {
@@ -58,6 +70,11 @@ export function flashlightOrigin(world: World, p: PlayerState): { x: number; y: 
 
 /** A burning flare is a warm, wide point light. */
 export function flareLight(f: Flare, time: number): Light {
+  if (f.lure) {
+    // the noisemaker's LED: a small red pulse in time with the beep
+    const on = Math.sin(time * TAU * 2) > 0.15;
+    return { x: f.x, y: f.y, r: 70, color: [255, 50, 40], intensity: on ? 0.75 : 0.15 };
+  }
   const age = f.max - f.life;
   const fadeIn = Math.min(1, 0.5 + age / 0.4);
   const fadeOut = Math.min(1, f.life / 2.5);
@@ -405,6 +422,10 @@ export class Renderer {
       if (!this.inView(v, k.x, k.y, 30)) continue;
       drawPickup(ctx, k, this.time);
     }
+    for (const f of st.floorWeapons ?? []) {
+      if (f.taken || !this.inView(v, f.x, f.y, 40)) continue;
+      drawFloorWeapon(ctx, f, this.time);
+    }
     const wallCash = st.players.reduce((max, q) => Math.max(max, q.alive ? q.cash : 0), 0);
     for (const w of st.weaponWalls) {
       if (!this.inView(v, w.x, w.y, 80)) continue;
@@ -481,7 +502,7 @@ export class Renderer {
     this.fx.drawCash(ctx);
 
     /* --- room ceilings: only the rooms a local survivor has opened --- */
-    this.drawRoomCovers(ctx, world, localPlayers ?? (me ? [me] : []), v, aimOwner);
+    this.drawRoomCovers(ctx, world, localPlayers ?? (me ? [me] : []), v, aimOwner, st.darkness);
 
     /* --- post --- */
     this.post(st, me, night);
@@ -634,7 +655,7 @@ export class Renderer {
       furniture, blood, loot, enemies or lamp glow through its ceiling. */
   private drawRoomCovers(
     ctx: CanvasRenderingContext2D, world: World, eyes: readonly PlayerState[], v: View,
-    aimOwner?: PlayerState
+    aimOwner?: PlayerState, night = 0
   ): void {
     const scene = this.sceneFor(world);
     const seen = this.seenFor(world.seed);
@@ -715,7 +736,7 @@ export class Renderer {
     if (roofs.length > 1) {
       roofs.sort((a, b) => (a.building.y + a.building.h / 2) - (b.building.y + b.building.h / 2));
     }
-    drawRoomCovers(ctx, covers, world.style === 'hospital', roofs);
+    drawRoomCovers(ctx, covers, world.style === 'hospital', roofs, street ? night * 0.8 : 0);
   }
 
   /** Room names and floor markings painted on the floor, under the actors. */
@@ -736,6 +757,25 @@ export class Renderer {
         ctx.fillText(l.text, 0, 0);
         ctx.restore();
       } else ctx.fillText(l.text, l.x, l.y);
+    }
+    // the gun shop is chosen at run start, so its sign is painted here
+    if (world.style !== 'hospital' && world.style !== 'walkin') {
+      const shop = gunShopOf(world);
+      if (shop) {
+        const sx = shop.x + shop.w / 2;
+        // under the building: the car wash name already sits above it
+        const sy = shop.y + shop.h + 28;
+        if (sx > v.x0 - 200 && sx < v.x1 + 200 && sy > v.y0 - 60 && sy < v.y1 + 60) {
+          ctx.font = '800 22px ui-monospace, Menlo, Consolas, monospace';
+          ctx.fillStyle = 'rgba(6,8,7,0.6)';
+          ctx.fillRect(sx - 92, sy - 16, 184, 32);
+          ctx.strokeStyle = 'rgba(214,72,56,0.8)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(sx - 92, sy - 16, 184, 32);
+          ctx.fillStyle = 'rgba(240,214,170,0.92)';
+          ctx.fillText('GUN SHOP', sx, sy + 1);
+        }
+      }
     }
     ctx.restore();
     ctx.textAlign = 'left';

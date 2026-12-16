@@ -872,6 +872,15 @@ export class AudioBus {
     this.tone(150, 0.24, 0.04, 'sine', 112, pan);
   }
 
+  /** The noisemaker: a two-note electronic chirp, placed in the mix. */
+  lureBeep(pan = 0, gain = 1): void {
+    this.unlock();
+    if (!this.ctx) return;
+    const g = clamp(gain, 0, 1);
+    this.tone(1760, 0.07, 0.07 * g, 'square', 1700, pan);
+    this.tone(1320, 0.07, 0.05 * g, 'square', 1280, pan);
+  }
+
   /** A UI click. Buttons answer the same way every time. */
   ui(): void {
     this.unlock();

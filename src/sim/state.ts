@@ -7,6 +7,7 @@ import { blocked, genWorld } from './world';
 import { FLOORS, decodeHospitalSeed, genHospitalFloor, hospitalSeed, isHospitalSeed } from './hospital';
 import { decodeWalkinSeed, genWalkinFloor, isWalkinSeed } from './walkin';
 import { seedHospitalBlood, seedStreetBlood, seedWalkinBlood } from './gore';
+import { placeLoot } from './loot';
 
 export const WORLD_CACHE = new Map<number, World>();
 /** Register a world the host just built, so the next getWorld is instant. */
@@ -100,6 +101,7 @@ export function newPlayer(slot: number, x: number, y: number): PlayerState {
     invuln: 1.2,
     medkits: 1,
     flares: 2,
+    lures: 2,
     cash: 0,
     flashlight: true,
     walkPhase: 0,
@@ -284,6 +286,9 @@ export function createState(seed: number, playerCount = 1): SimState {
     });
   }
 
+  /* the gun shop's stock and guns left lying in rooms */
+  placeLoot(st, world, () => nextId(st));
+
   /* red barrels — shoot them, thank yourself later */
   for (const c of world.circles) {
     if (c.kind !== 'barrel') continue;
@@ -310,6 +315,7 @@ export function copyRunStats(src: PlayerState, dst: PlayerState): void {
   dst.cur = clamp(Math.floor(src.cur), 0, Math.max(0, dst.arsenal.length - 1));
   dst.medkits = src.medkits;
   dst.flares = src.flares;
+  dst.lures = src.lures;
   dst.cash = src.cash;
   dst.level = src.level;
   dst.xp = src.xp;

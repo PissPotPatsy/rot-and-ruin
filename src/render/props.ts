@@ -988,6 +988,57 @@ function drawGunIcon(ctx: CanvasRenderingContext2D, id: WeaponId): void {
   }
 }
 
+/** A gun-shop shelf: a stack of ammo boxes, or a noisemaker on a hook. */
+function drawStockIcon(ctx: CanvasRenderingContext2D, stock: 'ammo' | 'lure'): void {
+  if (stock === 'ammo') {
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = i === 1 ? '#a8823c' : '#8a6a30';
+      ctx.fillRect(-19 + i * 13, -7, 11, 14);
+      ctx.fillStyle = '#e8d6a0';
+      ctx.fillRect(-17 + i * 13, -2, 7, 3);
+    }
+    return;
+  }
+  ctx.fillStyle = '#5d6468';
+  ctx.fillRect(-7, -6, 14, 12);
+  ctx.fillStyle = '#d8cfb6';
+  ctx.beginPath();
+  ctx.arc(0, 0, 4.4, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#ff3b2e';
+  ctx.beginPath();
+  ctx.arc(0, -8.5, 2, 0, TAU);
+  ctx.fill();
+}
+
+/** A gun left on a floor: lying at an angle, with a faint amber ring so it
+    reads as something to pick up once the room is open. */
+export function drawFloorWeapon(
+  ctx: CanvasRenderingContext2D, f: { x: number; y: number; angle: number; weapon: WeaponId }, time: number
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(time * 3 + f.x * 0.01);
+  ctx.save();
+  ctx.translate(f.x, f.y);
+  ctx.strokeStyle = `rgba(232,180,90,${(0.25 + pulse * 0.3).toFixed(3)})`;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 26, 0, TAU);
+  ctx.stroke();
+  ctx.rotate(f.angle);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.save();
+  ctx.translate(2, 3);
+  drawGunShadow(ctx, f.weapon);
+  ctx.restore();
+  drawGunIcon(ctx, f.weapon);
+  ctx.restore();
+}
+
+function drawGunShadow(ctx: CanvasRenderingContext2D, id: WeaponId): void {
+  const len = id === 'rifle' ? 44 : id === 'shotgun' ? 40 : id === 'smg' ? 36 : id === 'frag' || id === 'smoke' ? 16 : 24;
+  ctx.fillRect(-len / 2, -4, len, 8);
+}
+
 /** Measured price tags, keyed by their text: the same few labels every frame. */
 const wallLabelW = new Map<string, number>();
 
@@ -1015,7 +1066,9 @@ export function drawWeaponWall(
   ctx.lineWidth = 1.5;
   rrPath(ctx, -28, -12, 56, 24, 2);
   ctx.stroke();
-  if (!w.sold) {
+  if (!w.sold && w.stock) {
+    drawStockIcon(ctx, w.stock);
+  } else if (!w.sold) {
     drawGunIcon(ctx, w.weapon);
     ctx.strokeStyle = 'rgba(232,180,90,0.35)';
     ctx.lineWidth = 1;
@@ -1120,6 +1173,10 @@ function flareGlowSprite(): HTMLCanvasElement {
 }
 
 export function drawFlare(ctx: CanvasRenderingContext2D, f: Flare, time: number): void {
+  if (f.lure) {
+    drawLure(ctx, f, time);
+    return;
+  }
   const flick = 0.8 + Math.sin(time * 17 + f.seed * 41) * 0.12 + Math.sin(time * 6.4 + f.seed * 13) * 0.08;
   const fade = Math.min(1, f.life / 2.5);
   ctx.save();
@@ -3283,4 +3340,54 @@ export function drawRemains(
     drawCorpse(ctx, Math.max(8, r.r * 1.05), seed, pal, false);
     ctx.restore();
   }
+}
+
+/** A taped-up noisemaker: an old alarm clock strapped to a can, red LED
+    blinking with every beep, and sound rings while it is still going. */
+function drawLure(ctx: CanvasRenderingContext2D, f: Flare, time: number): void {
+  const on = Math.sin(time * TAU * 2) > 0.15;
+  ctx.save();
+  ctx.translate(f.x, f.y);
+  // sound rings: one per beep, spreading and fading
+  const ph = (time * 2) % 1;
+  if (f.life > 0) {
+    for (let k = 0; k < 2; k++) {
+      const t = (ph + k * 0.5) % 1;
+      ctx.strokeStyle = `rgba(255,90,70,${(0.42 * (1 - t)).toFixed(3)})`;
+      ctx.lineWidth = 2.2 * (1 - t) + 0.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12 + t * 46, 0, TAU);
+      ctx.stroke();
+    }
+  }
+  ctx.rotate(f.seed * TAU);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.beginPath();
+  ctx.ellipse(3, 4, 9, 6, 0, 0, TAU);
+  ctx.fill();
+  // the can
+  ctx.fillStyle = '#5d6468';
+  rrPath(ctx, -7, -6, 14, 12, 3);
+  ctx.fill();
+  ctx.fillStyle = '#8b9296';
+  ctx.fillRect(-7, -2, 14, 2);
+  // the clock face and its bells
+  ctx.fillStyle = '#d8cfb6';
+  ctx.beginPath();
+  ctx.arc(0, 0, 4.6, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#b99a4a';
+  ctx.beginPath();
+  ctx.arc(-4.5, -5, 2.2, 0, TAU);
+  ctx.arc(4.5, -5, 2.2, 0, TAU);
+  ctx.fill();
+  // duct tape
+  ctx.fillStyle = 'rgba(150,150,140,0.85)';
+  ctx.fillRect(-8, 3, 16, 2.4);
+  // the LED
+  ctx.fillStyle = on ? '#ff3b2e' : '#5a1612';
+  ctx.beginPath();
+  ctx.arc(0, -8.5, 2, 0, TAU);
+  ctx.fill();
+  ctx.restore();
 }

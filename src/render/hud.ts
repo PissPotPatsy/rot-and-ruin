@@ -327,6 +327,9 @@ export class Hud {
     ctx.fillText(flashlightLabel(p.flashlight, lit, L.compact), kitX, kitY - 14);
     ctx.fillStyle = p.flares > 0 ? 'rgba(232,137,94,0.9)' : 'rgba(160,164,150,0.4)';
     ctx.fillText(`▮ FLARES ${p.flares}`, kitX, kitY - 2);
+    const lures = p.lures ?? 0;
+    ctx.fillStyle = lures > 0 ? 'rgba(255,96,80,0.9)' : 'rgba(160,164,150,0.4)';
+    ctx.fillText(`◍ LURES ${lures}`, kitX + (L.compact ? 66 : 82), kitY - 2);
   }
 
   /* ---------------- where am I / what can I use ---------------- */
@@ -733,9 +736,10 @@ export class Hud {
     const def = WEAPONS[wall.weapon];
     const can = p.cash >= wall.price;
     const action = L.touch ? 'TAP + TO BUY' : '[E] BUY';
+    const name = wall.stock === 'ammo' ? 'AMMO' : wall.stock === 'lure' ? 'NOISEMAKER' : def.short;
     const text = can
-      ? `${action} ${def.short}  $${wall.price}`
-      : `NEED $${wall.price} FOR ${def.short}`;
+      ? `${action} ${name}  $${wall.price}`
+      : `NEED $${wall.price} FOR ${name}`;
     ctx.font = `800 10px ${MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1051,8 +1055,8 @@ export class Hud {
     ctx.font = `700 10px ${MONO}`;
     ctx.fillStyle = 'rgba(210,214,198,0.8)';
     const text = L.compact
-      ? 'WASD MOVE · MOUSE AIM · SPACE DODGE · R RELOAD · G FLARE'
-      : 'WASD MOVE · MOUSE AIM · SHIFT SPRINT · SPACE DODGE · R RELOAD · G FLARE · E MEDKIT/BUY · F LIGHT · Q KNIFE';
+      ? 'WASD MOVE · MOUSE AIM · SPACE DODGE · R RELOAD · G FLARE · T LURE'
+      : 'WASD MOVE · MOUSE AIM · SHIFT SPRINT · SPACE DODGE · R RELOAD · G FLARE · T LURE · E MEDKIT/BUY · F LIGHT · Q KNIFE';
     ctx.fillText(text, L.w / 2, L.h - (L.compact ? 116 : 34));
     ctx.restore();
   }

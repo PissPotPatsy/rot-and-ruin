@@ -456,9 +456,13 @@ function hospitalCeilingPattern(ctx: CanvasRenderingContext2D): CanvasPattern | 
 
 export function drawRoomCovers(
   ctx: CanvasRenderingContext2D, rooms: readonly RoomView[], hospital = false,
-  houseRoofs: readonly HouseRoofCover[] = []
+  houseRoofs: readonly HouseRoofCover[] = [], night = 0
 ): void {
   if (rooms.length === 0 && houseRoofs.length === 0) return;
+  // Covers are drawn after the light pass, so without this a roof kept its
+  // daylight colour at midnight and glowed over a dark street. Night lays a
+  // cold wash over every roof and ceiling the same way it darkens the ground.
+  const nightFill = night > 0.01 ? `rgba(5,8,15,${Math.min(0.86, night).toFixed(3)})` : '';
   const over = 6;
   const boxes = rooms.map((room) => ({
     x: room.x - over,
@@ -494,6 +498,10 @@ export function drawRoomCovers(
       ctx.beginPath();
       ctx.rect(-lw / 2, -lh / 2, lw, lh);
       ctx.fill();
+      if (nightFill) {
+        ctx.fillStyle = nightFill;
+        ctx.fill();
+      }
       inset(-lw / 2, -lh / 2, lw, lh);
       ctx.beginPath();
       ctx.rect(-lw / 2 + 1, -lh / 2 + 1, lw - 2, lh - 2);
@@ -504,6 +512,10 @@ export function drawRoomCovers(
       ctx.beginPath();
       ctx.rect(b.x, b.y, b.w, b.h);
       ctx.fill();
+      if (nightFill) {
+        ctx.fillStyle = nightFill;
+        ctx.fill();
+      }
       inset(b.x, b.y, b.w, b.h);
       ctx.beginPath();
       ctx.rect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
@@ -531,6 +543,7 @@ export function drawRoomCovers(
     for (const roof of houseRoofs) {
       if (roof.full) {
         drawHouseRoof(ctx, roof.building);
+        if (nightFill) dimRoof(ctx, roof.building, nightFill);
         continue;
       }
       if (roof.rooms.length === 0) continue;
@@ -539,12 +552,25 @@ export function drawRoomCovers(
       for (const room of roof.rooms) addRoomPath(room, room.x, room.y);
       ctx.clip();
       drawHouseRoof(ctx, roof.building);
+      if (nightFill) dimRoof(ctx, roof.building, nightFill);
       ctx.restore();
       // crisp roof edge where an opened room cuts into the house; edges
       // shared by two still-closed rooms are internal and stay seamless
       strokeCoverOutline(ctx, roof.rooms, roof.building, over);
     }
   }
+}
+
+/** The night wash over one house roof: its turned footprint plus the eaves. */
+function dimRoof(ctx: CanvasRenderingContext2D, b: WorldRect, fill: string): void {
+  const w = (b.rw ?? b.w) + 10;
+  const h = (b.rh ?? b.h) + 10;
+  ctx.save();
+  ctx.translate(b.x + b.w / 2, b.y + b.h / 2);
+  ctx.rotate(b.angle ?? 0);
+  ctx.fillStyle = fill;
+  ctx.fillRect(-w / 2, -h / 2, w, h);
+  ctx.restore();
 }
 
 /** Stroke only the outer edges of the closed-room union of a house roof. */

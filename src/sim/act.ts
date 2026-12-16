@@ -3,7 +3,7 @@ import {
 } from '../core';
 import {
   CRIT_BASE, CRIT_MUL, DODGE_COOLDOWN, DODGE_COST, DODGE_IFRAMES, DODGE_SPEED,
-  BALLBAG_BURST, DODGE_TIME, ENEMIES, FLARE_LIFE, FLARE_MAX, FLARE_SPEED, PERKS, PLAYER_R, SPRINT_MUL,
+  BALLBAG_BURST, DODGE_TIME, ENEMIES, FLARE_LIFE, FLARE_MAX, FLARE_SPEED, LURE_LIFE, LURE_MAX, PERKS, PLAYER_R, SPRINT_MUL,
   STAMINA_DRAIN, STAMINA_REGEN, STAMINA_WAIT, VICTIM_TURN_DELAY, WEAPONS, WEAPON_ORDER, WORLD_H, WORLD_W, xpFor
 } from './config';
 import type {
@@ -154,7 +154,7 @@ function throwGrenade(st: SimState, p: PlayerState, kind: GrenadeKind): void {
 
 function throwFlare(st: SimState, p: PlayerState): void {
   if (p.flares <= 0 || p.dodgeT > 0) return;
-  if (st.flares.length >= FLARE_MAX) return;
+  if (st.flares.filter((f) => !f.lure).length >= FLARE_MAX) return;
   p.flares--;
   const a = p.angle;
   st.flares.push({
@@ -162,6 +162,21 @@ function throwFlare(st: SimState, p: PlayerState): void {
     x: p.x + Math.cos(a) * 20, y: p.y + Math.sin(a) * 20,
     vx: Math.cos(a) * FLARE_SPEED + p.vx * 0.2, vy: Math.sin(a) * FLARE_SPEED + p.vy * 0.2,
     life: FLARE_LIFE, max: FLARE_LIFE, seed: rngNext(st), owner: p.slot
+  });
+  addEvent(st, { t: 'flare', x: p.x, y: p.y });
+}
+
+/** Throw a noisemaker. It flies and bounces like a flare, then beeps. */
+function throwLure(st: SimState, p: PlayerState): void {
+  if ((p.lures ?? 0) <= 0 || p.dodgeT > 0) return;
+  if (st.flares.length >= FLARE_MAX + LURE_MAX) return;
+  p.lures = (p.lures ?? 0) - 1;
+  const a = p.angle;
+  st.flares.push({
+    id: nextId(st),
+    x: p.x + Math.cos(a) * 20, y: p.y + Math.sin(a) * 20,
+    vx: Math.cos(a) * FLARE_SPEED + p.vx * 0.2, vy: Math.sin(a) * FLARE_SPEED + p.vy * 0.2,
+    life: LURE_LIFE, max: LURE_LIFE, seed: rngNext(st), owner: p.slot, lure: true
   });
   addEvent(st, { t: 'flare', x: p.x, y: p.y });
 }
@@ -373,6 +388,7 @@ export function stepPlayer(st: SimState, world: World, p: PlayerState, input: Pl
     addEvent(st, { t: 'flash', on: p.flashlight });
   }
   if (pr & PRESS.flare) throwFlare(st, p);
+  if (pr & PRESS.lure) throwLure(st, p);
   if (pr & PRESS.cycle && p.arsenal.length > 1) switchTo(st, p, (p.cur + 1) % p.arsenal.length);
   for (let i = 0; i < 6; i++) {
     if (pr & (PRESS.slot1 << i)) {
@@ -1002,6 +1018,20 @@ export function nearestWall(st: SimState, p: PlayerState, range = 70): WeaponWal
 /** Pay for a wall weapon. Returns false when it is sold or the player is short. */
 export function buyWallWeapon(st: SimState, p: PlayerState, w: WeaponWall): boolean {
   if (w.sold || p.cash < w.price) return false;
+  if (w.stock === 'ammo') {
+    // a shelf restocks: pay only when the box actually fits in the bag
+    if (!addAmmo(p)) return false;
+    p.cash -= w.price;
+    addEvent(st, { t: 'pickup', x: w.x, y: w.y, kind: 'ammo' });
+    return true;
+  }
+  if (w.stock === 'lure') {
+    if ((p.lures ?? 0) >= LURE_MAX) return false;
+    p.cash -= w.price;
+    p.lures = (p.lures ?? 0) + 1;
+    addEvent(st, { t: 'pickup', x: w.x, y: w.y, kind: 'flare' });
+    return true;
+  }
   p.cash -= w.price;
   w.sold = true;
   giveWeapon(st, p, w.weapon, w.x, w.y);
@@ -1020,6 +1050,8 @@ export function openCrate(st: SimState, p: PlayerState, c: Crate): void {
     addEvent(st, { t: 'pickup', x: c.x, y: c.y, kind: 'medkit' });
   } else if (c.kind === 'flare') {
     p.flares = Math.min(FLARE_MAX, p.flares + 2);
+    // a signal crate packs a noisemaker with the flares
+    p.lures = Math.min(LURE_MAX, (p.lures ?? 0) + 1);
     addEvent(st, { t: 'pickup', x: c.x, y: c.y, kind: 'flare' });
   } else {
     for (const w of p.arsenal) {
@@ -1037,6 +1069,12 @@ export function updatePickups(st: SimState, dt: number): void {
     for (const c of st.crates) {
       if (c.taken) continue;
       if (dist(p.x, p.y, c.x, c.y) < 32) openCrate(st, p, c);
+    }
+    // a gun on the floor is yours when you step on it
+    for (const f of st.floorWeapons ?? []) {
+      if (f.taken || dist(p.x, p.y, f.x, f.y) > 30) continue;
+      f.taken = true;
+      giveWeapon(st, p, f.weapon, f.x, f.y);
     }
   }
   for (let i = st.pickups.length - 1; i >= 0; i--) {

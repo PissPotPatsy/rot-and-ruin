@@ -64,6 +64,8 @@ export interface PlayerState {
   medkits: number;
   /** road flares: throw them to light a circle away from the beam */
   flares: number;
+  /** noisemakers: thrown, they beep and pull the horde for LURE_LIFE seconds */
+  lures?: number;
   /** cash earned from kills, spent at wall-mounted weapon shops */
   cash: number;
   flashlight: boolean;
@@ -167,6 +169,8 @@ export interface Flare {
   max: number;
   seed: number;
   owner: number;
+  /** a noisemaker rides the flare's throw and bounce, but beeps instead of burning */
+  lure?: boolean;
 }
 
 export interface Cloud {
@@ -217,6 +221,18 @@ export interface WeaponWall {
   weapon: WeaponId;
   price: number;
   sold: boolean;
+  /** a gun-shop shelf: sells this again and again instead of one gun */
+  stock?: 'ammo' | 'lure';
+}
+
+/** A gun left on a floor somewhere in town: walk over it to take it. */
+export interface FloorWeapon {
+  id: number;
+  x: number;
+  y: number;
+  angle: number;
+  weapon: WeaponId;
+  taken: boolean;
 }
 
 export interface Decal {
@@ -617,6 +633,8 @@ export interface SimState {
   barrels: BarrelState[];
   crates: Crate[];
   weaponWalls: WeaponWall[];
+  /** guns lying in rooms around town; absent in older snapshots */
+  floorWeapons?: FloorWeapon[];
   decals: Decal[];
   /** bodies left by the horde; the living stop to feed on them */
   remains: Remain[];

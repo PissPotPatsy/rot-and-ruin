@@ -129,7 +129,8 @@ export const PRESS = {
   slot6: 1 << 11,
   slot7: 1 << 12,
   confirm: 1 << 13,
-  flare: 1 << 14
+  flare: 1 << 14,
+  lure: 1 << 15
 } as const;
 
 export interface InputState {
@@ -282,6 +283,8 @@ export interface RunPartnerSave {
   y?: number;
   /** spare flares; absent in saves made before flares */
   flares?: number;
+  /** noisemakers; absent in saves made before lures */
+  lures?: number;
 }
 
 /** A body left by the horde, kept so the street still tells the story on Resume. */
@@ -318,7 +321,7 @@ export interface RunSave {
   remains?: RunRemainSave[];
   player: {
     x: number; y: number; hp: number; maxHp: number; level: number; xp: number;
-    medkits: number; flares?: number; cur: number;
+    medkits: number; flares?: number; lures?: number; cur: number;
     /** optional so saves made before stamina perks still load */
     staminaMax?: number;
     /** cash earned from kills; absent in saves made before wall shops */

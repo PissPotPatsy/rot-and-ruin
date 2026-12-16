@@ -22,6 +22,13 @@ export const MAX_ENEMIES = 160;
 export const FLARE_LIFE = 22;
 export const FLARE_SPEED = 540;
 export const FLARE_MAX = 6;
+/** A noisemaker beeps this long. Every zombie in earshot that is not already
+    on a survivor goes to it instead; bosses ignore it. */
+export const LURE_LIFE = 10;
+export const LURE_RADIUS = 760;
+export const LURE_MAX = 4;
+/** A survivor this close is still the meal: the lure does not pull a body off you. */
+export const LURE_IGNORE = 70;
 /** A flashlight beam is washed out by daylight and reaches full strength once
     the street is properly dark. This one curve drives the beam, the HUD label
     and how far the light gives the player away, so the three cannot disagree. */

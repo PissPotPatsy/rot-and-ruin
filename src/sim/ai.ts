@@ -1,5 +1,5 @@
 import { TAU, clamp, dist, dist2, rngNext, rngRange } from '../core';
-import { ENEMIES, ENEMY_KINDS, FEED_ENTER, MAX_ENEMIES, TURN_RISE, WAVE_DUR, WAVE_MODIFIERS, flashlightPower } from './config';
+import { ENEMIES, ENEMY_KINDS, FEED_ENTER, LURE_IGNORE, LURE_RADIUS, MAX_ENEMIES, TURN_RISE, WAVE_DUR, WAVE_MODIFIERS, flashlightPower } from './config';
 import type { EnemyKind, EnemyState, PlayerState, SimState, WallMark, World, WorldRect } from './types';
 import { addDecal, damagePlayer, explode, makeDecalRoom } from './act';
 import { spawnEnemy } from './spawn';
@@ -198,6 +198,21 @@ function nearestMeal(
     if (clearFeed(world, e, m.x, m.y)) return m;
   }
   return null;
+}
+
+/** The nearest beeping noisemaker in earshot. */
+function nearestLure(st: SimState, x: number, y: number): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null;
+  let bd = LURE_RADIUS * LURE_RADIUS;
+  for (const f of st.flares) {
+    if (!f.lure || f.life <= 0) continue;
+    const d2 = dist2(x, y, f.x, f.y);
+    if (d2 < bd) {
+      bd = d2;
+      best = f;
+    }
+  }
+  return best;
 }
 
 function sense(st: SimState, world: World, e: EnemyState, p: PlayerState, d: number): boolean {
@@ -414,6 +429,31 @@ export function updateEnemies(st: SimState, world: World, dt: number): void {
     }
     steerFlow = pi === st.flowTarget ? st.flow
       : pi >= 0 && pi === st.flow2Target && st.flow2 ? st.flow2 : NO_FLOW;
+
+    // A beeping noisemaker beats everything but a survivor already in reach:
+    // the body drops a windup, a meal or a chase and goes to the noise, then
+    // mills around it until the beeping stops. Bosses are not fooled.
+    if (!e.boss && d > LURE_IGNORE && st.flares.length > 0) {
+      const lure = nearestLure(st, e.x, e.y);
+      if (lure) {
+        e.aware = Math.min(e.aware, 0.55);
+        e.blind = 1;
+        e.lx = lure.x;
+        e.ly = lure.y;
+        if (e.ai !== ENEMY_AI.chase) {
+          e.ai = ENEMY_AI.chase;
+          e.aiT = 0;
+        }
+        const ld = dist(e.x, e.y, lure.x, lure.y);
+        if (ld > 40) {
+          steer(st, world, e, lure.x, lure.y, dt, ld > 220 ? 1.05 : 0.7, grid, false);
+        } else {
+          const a = (e.id * 2.39996) + st.time * 0.9;
+          steer(st, world, e, lure.x + Math.cos(a) * 30, lure.y + Math.sin(a) * 30, dt, 0.3, grid, false);
+        }
+        continue;
+      }
+    }
     if (!p) {
       e.ai = ENEMY_AI.wander;
       steer(st, world, e, e.x + Math.cos(e.wander) * 200, e.y + Math.sin(e.wander) * 200, dt, 0.35, grid, false);
