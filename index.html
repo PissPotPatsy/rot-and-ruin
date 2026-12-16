@@ -150,6 +150,17 @@
   #craft .crec:disabled{opacity:.4;cursor:not-allowed}
   #craft .crec:not(:disabled):active{transform:translateY(1px);border-color:var(--amber)}
   #craft .chint{font-size:9px;color:#7d8476;margin-top:9px;letter-spacing:.06em;line-height:1.4}
+  #craft{width:min(640px,calc(100vw - 24px))}
+  @media (min-width:600px){#craft .cgrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  /* a landscape phone is short: tighter cards, no hint line */
+  @media (max-height:450px){
+    #craft{padding:8px 10px 10px;top:max(34px,calc(env(safe-area-inset-top) + 28px));max-height:calc(100vh - 56px)}
+    #craft .chead{margin-bottom:5px}
+    #craft .cmats{margin-bottom:6px}
+    #craft .crec{padding:6px 8px}
+    #craft .crec small{font-size:8.5px;margin-top:2px}
+    #craft .chint{display:none}
+  }
 
   #errLine{position:fixed;inset:0 0 auto 0;z-index:99;padding:10px 14px;display:none;
     background:rgba(52,10,8,.97);color:#ffd8d2;font:700 11px/1.7 var(--mono);letter-spacing:.04em;white-space:pre-wrap}
