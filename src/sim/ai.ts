@@ -1,7 +1,7 @@
 import { TAU, clamp, dist, dist2, rngNext, rngRange } from '../core';
 import { ENEMIES, ENEMY_KINDS, FEED_ENTER, MAX_ENEMIES, TURN_RISE, WAVE_DUR, WAVE_MODIFIERS, flashlightPower } from './config';
 import type { EnemyKind, EnemyState, PlayerState, SimState, WallMark, World, WorldRect } from './types';
-import { addDecal, damagePlayer, explode } from './act';
+import { addDecal, damagePlayer, explode, makeDecalRoom } from './act';
 import { spawnEnemy } from './spawn';
 import { addEvent, nextId } from './state';
 import { ENEMY_AI } from './lifecycle';
@@ -920,10 +920,7 @@ export function updateFeeding(st: SimState, world: World, dt: number): void {
       if (inRoom && !blocked(world, nx, ny, Math.max(3, meal.r * 0.35)) &&
           !blocked(world, e.x + ax * step, e.y + ay * step, e.r * 0.55)) {
         const dr = 1.4 + rand() * 1.1;
-        if (st.decals.length > 320) {
-          st.decals.shift();
-          if ((st.ambient ?? 0) > 0) st.ambient = (st.ambient ?? 0) - 1;
-        }
+        makeDecalRoom(st);
         st.decals.push({
           x: meal.x + ax * 2, y: meal.y + ay * 2,
           r: Math.max(4, meal.r * 0.38), rot: Math.atan2(ay, ax), alpha: 0.14 + rand() * 0.1,

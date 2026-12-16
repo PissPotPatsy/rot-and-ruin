@@ -631,10 +631,7 @@ function spillKillGore(st: SimState, e: EnemyState): void {
     return s / 4294967296;
   };
   const push = (x: number, y: number, r: number, alpha: number, smear: number): void => {
-    if (st.decals.length > 320) {
-      st.decals.shift();
-      if ((st.ambient ?? 0) > 0) st.ambient = (st.ambient ?? 0) - 1;
-    }
+    makeDecalRoom(st);
     st.decals.push({ x, y, r, rot: rand() * TAU, alpha, kind: 'blood', smear });
   };
   const rot = rand() * TAU;
@@ -659,11 +656,36 @@ function spillKillGore(st: SimState, e: EnemyState): void {
   }
 }
 
-export function addDecal(st: SimState, x: number, y: number, r: number, kind: 'blood' | 'burn' | 'acid', alpha: number): void {
-  if (st.decals.length > 320) {
+/** Make room for one more decal once the floor holds its 320. The seeded
+    street blood goes first, oldest first, so the ambient prefix the guest
+    rebuilds stays valid. After that the faintest of the oldest runtime marks
+    goes, not simply the oldest: a burst of small spatter from a firefight
+    used to wipe out a kill's big pool, so a body's blood could vanish while
+    the meal was still going. */
+export function makeDecalRoom(st: SimState): void {
+  if (st.decals.length <= 320) return;
+  const amb = st.ambient ?? 0;
+  if (amb > 0) {
     st.decals.shift();
-    if ((st.ambient ?? 0) > 0) st.ambient = (st.ambient ?? 0) - 1;
+    st.ambient = amb - 1;
+    return;
   }
+  let at = 0;
+  let least = Infinity;
+  const n = Math.min(st.decals.length, 48);
+  for (let i = 0; i < n; i++) {
+    const d = st.decals[i];
+    const weight = d.r * d.r * d.alpha;
+    if (weight < least) {
+      least = weight;
+      at = i;
+    }
+  }
+  st.decals.splice(at, 1);
+}
+
+export function addDecal(st: SimState, x: number, y: number, r: number, kind: 'blood' | 'burn' | 'acid', alpha: number): void {
+  makeDecalRoom(st);
   st.decals.push({ x, y, r, rot: rngNext(st) * TAU, alpha, kind });
 }
 

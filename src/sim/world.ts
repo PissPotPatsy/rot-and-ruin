@@ -812,7 +812,8 @@ export function genWorld(seed: number): World {
     }
   }
   labels.push({ x: 280, y: 5000, text: 'CEMETERY', size: 16, color: 'rgba(228,222,206,0.24)', role: 'major' });
-  labels.push({ x: 3850, y: 4300, text: 'TOWN SQUARE', size: 20, color: 'rgba(228,222,206,0.24)', role: 'major' });
+  // the square is named once, by its OLD TOWN SQUARE district caption below;
+  // a second 'TOWN SQUARE' at the same point printed the two names on top of each other
   labels.push({ x: 5280, y: 1520, text: 'RIVERSIDE PARK', size: 20, color: 'rgba(228,222,206,0.24)', role: 'major' });
   labels.push({ x: 5520, y: 1600, text: 'POCKET PARK', size: 14, color: 'rgba(228,222,206,0.24)', role: 'major' });
 

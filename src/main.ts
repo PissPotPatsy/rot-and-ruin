@@ -189,7 +189,7 @@ export class Game {
     Object.assign(g, {
       audio, state, world, coop,
       growlT: 999, heartT: 0, breathT: 0, stepT: 999, step2T: 0, doorT: 0, indoor: false, zone: 'street',
-      enemyStates: new Map(), stateCueT: 0
+      enemyStates: new Map(), stateCueT: 0, smoother: new GuestSmoother(), netEvents: []
     });
     return g;
   }

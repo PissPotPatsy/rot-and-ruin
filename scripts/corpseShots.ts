@@ -72,12 +72,13 @@ const CASES: CaseSpec[] = [
     minFurniture: 6, minSurfaces: 2, requiredKinds: ['sofa', 'tv', 'table', 'chair', 'bin']
   },
   {
-    // Rotated house at 1341,2814: a 176 x 177 bedroom at -7 degrees, the
-    // tightest rotated room with two clothing surfaces. The rotated frame
-    // tests every containment, drag and placement rule on a slanted room.
-    key: 'rotated', use: 'house', target: { x: 1341, y: 2814 }, styles: ['bedroom'],
+    // Rotated house at 1298,2780 (moved by the wider house layouts): a
+    // 166 x 177 bedroom at -11 degrees, the tightest rotated room with two
+    // clothing surfaces. The rotated frame tests every containment, drag and
+    // placement rule on a slanted room.
+    key: 'rotated', use: 'house', target: { x: 1298, y: 2780 }, styles: ['bedroom'],
     rotated: true,
-    expectId: '1341,2814:1789,3026',
+    expectId: '1298,2780:1747,2991',
     minFurniture: 7, minSurfaces: 2,
     requiredKinds: ['bed', 'desk', 'wardrobe', 'chair', 'cabinet', 'shelf', 'bin']
   }
