@@ -140,7 +140,7 @@ const CASES: CaseSpec[] = [
     still: 'shots/feeding-house.png', consumed: 'shots/feeding-dog-consumed.png'
   },
   {
-    key: 'store', seed: 424242, use: 'shop', styles: ['stock', 'shop'],
+    key: 'store', seed: 424242, use: 'shop', styles: ['shop', 'stock'],
     feeder: 'shambler',
     still: 'shots/feeding-store.png', consumed: 'shots/feeding-store-consumed.png'
   },
@@ -259,6 +259,17 @@ function pickRoom(world: World, spec: CaseSpec): RoomPick | null {
               if (!blocked(world, gx + ox, gy + oy, 10)) s++;
             }
           }
+          // The scene proves wall spatter and dropped clothes: a body within
+          // reach of a wall and of a bed or counter shows both in frame. The
+          // marks land on the nearest solid edge within 78px of the body.
+          // a south wall's top face is drawn over the floor in front of it,
+          // so spatter there is hidden; the other three walls show it
+          const edge = Math.min(gx - room.x, room.x + room.w - gx, gy - room.y);
+          const south = room.y + room.h - gy;
+          if (edge < 70 && south > 90) s += 8;
+          const top = world.rects.some((q) => CLOTHING_FURNITURE.has(q.kind) && !q.pass &&
+            Math.hypot(q.x + q.w / 2 - gx, q.y + q.h / 2 - gy) < 95);
+          if (top) s += 8;
           if (s >= score) {
             score = s;
             found = { room, building: b, victim: { x: gx, y: gy }, feeder, drag };
@@ -501,9 +512,12 @@ function feedingCase(spec: CaseSpec, shots: boolean): CaseResult {
     r.zoom = spec.key === 'store' ? 2.9 : ZOOM;
   };
   setCamera();
+  // Street buildings now stay shut to anyone outside them; the proof looks
+  // through a witness standing where the survivor first opened the room.
+  const witness = { ...p, x: p.x, y: p.y, alive: true };
   const render = (): void => {
     setCamera();
-    r.render(st, world, p, settings, STEP, STEP);
+    r.render(st, world, p, settings, STEP, STEP, [witness]);
   };
   render(); // opens the room cover while a survivor is inside
 
@@ -635,9 +649,30 @@ function feedingCase(spec: CaseSpec, shots: boolean): CaseResult {
     shoe: (rr, gg, bb) => rr < 85 && gg < 88 && bb < 96
   };
   const poolC = screen(pick.victim.x + 28, pick.victim.y + 6);
-  const poolBox = (): number => countBox(
-    imageData(), canvas.width, canvas.height,
-    poolC.x - 110, poolC.y - 90, poolC.x + 110, poolC.y + 90, blood
+  /* The pool and the wall blood are paint on the floor and walls. Measure
+     them on a frame with the bodies, the feeder and the dropped belongings
+     lifted out, so a bone landing on the pool or the feeder leaning over it
+     cannot read as the pool shrinking. The debris counts below still come
+     from the full frame. */
+  const floorData = (): Uint8ClampedArray => {
+    const keep = { enemies: st.enemies, remains: st.remains, aftermath: st.aftermath };
+    st.enemies = [];
+    st.remains = [];
+    st.aftermath = [];
+    render();
+    const data = imageData();
+    st.enemies = keep.enemies;
+    st.remains = keep.remains;
+    st.aftermath = keep.aftermath;
+    render();
+    return data;
+  };
+  // the box covers the same floor at any zoom: the store's closer camera
+  // used to fill its box with the first bites and hide the spread
+  const boxK = r.zoom / ZOOM;
+  const poolBox = (data = floorData()): number => countBox(
+    data, canvas.width, canvas.height,
+    poolC.x - 110 * boxK, poolC.y - 90 * boxK, poolC.x + 110 * boxK, poolC.y + 90 * boxK, blood
   );
 
   for (let i = 0; i < 900 && stillAt < 0; i++) {
@@ -690,9 +725,10 @@ function feedingCase(spec: CaseSpec, shots: boolean): CaseResult {
         debris[kind] = n;
       }
       let marks = 0;
+      const floor = floorData();
       for (const m of st.feedMarks ?? []) {
         const s = screen(m.x, m.y);
-        marks += countBox(data, canvas.width, canvas.height, s.x - 26, s.y - 20, s.x + 26, s.y + 20, blood);
+        marks += countBox(floor, canvas.width, canvas.height, s.x - 26, s.y - 20, s.x + 26, s.y + 20, blood);
       }
       // paint the runtime wall marks on a flat plate, away from the pool, so
       // the wall-spatter assertion cannot ride on the floor blood
@@ -710,7 +746,7 @@ function feedingCase(spec: CaseSpec, shots: boolean): CaseResult {
         wallPaint = countBox(pg.getImageData(0, 0, 260, 200).data, 260, 200, 0, 0, 260, 200, blood);
       }
       partial = {
-        pool: poolBox(),
+        pool: poolBox(floor),
         debris,
         marks
       };
