@@ -108,6 +108,32 @@ Tests
   ahead, none at one behind, one grenade per release).
 - The minimap costs about 0.4 ms of JavaScript a frame on a 160-zombie night.
 
+## Speed pass and senses (06:20)
+
+Measured in Chrome at phone size (1.5x, 160 zombies at night, flashlight on):
+about 18 ms a frame before this pass, about 14 ms after.
+- Phones skip the full-screen film grain: about 3 ms a frame.
+- Minimap dots (zombies, survivors, crates, racks, flares) redraw 10 times a
+  second into their own layer; the player arrow stays live.
+- Zombies more than 1600 px from every living player think every 4th step
+  (bosses always at full rate). Normal play with the holdouts: about 0.24 ms
+  of simulation a step before, 0.12 ms after.
+
+Senses
+- No smell. A zombie knows where you are by sight, by sound, or by touching
+  you. Before, anything within 130 px always knew, through walls.
+- A screamer rouses others within 600 px (was 1200).
+- Sound that passes through a building's walls, doors or barricades keeps a
+  quarter of its reach (a pistol fired indoors carries about 225 px outside
+  instead of 900); from inside one building into another, a sixteenth.
+- Explosions are heard at 8x their blast radius (up to 1600 px).
+- Walking is silent; running is heard within 320 px a few times a second
+  (the Muffled perk shrinks it like gunfire).
+
+Survivors cost about 4% of the simulation themselves; most of their cost is
+the four zombies each holdout starts with, which the far-zombie rule now
+handles.
+
 ## Checks
 
 Every `npm test` gate passes, including `feeding` (re-pinned to the new rooms)
