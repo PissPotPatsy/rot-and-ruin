@@ -18,7 +18,7 @@
 import fs from 'node:fs';
 import { ambientDecals, applySoldWalls, createState, createHospitalState, createWalkinState, copyRunStats, dayPhase, getWorld, checksum, restoreAmbient, tickPhase, walkinStairSpawns } from '../src/sim/state';
 import { FLOORS, hospitalSeed, decodeHospitalSeed, isHospitalSeed, wallMarkOnCorridor, wallMarkOnRect, wallMarkOpenPoint } from '../src/sim/hospital';
-import { BUILDING_TYPES, TWO_STOREY_TYPES, frontDoorCorridor, PLAN, ROOM_REQUIRED } from '../src/sim/buildings';
+import { BUILDING_TYPES, TWO_STOREY_TYPES, frontDoorCorridor, PLAN, ROOM_REQUIRED, TAG_PLAN } from '../src/sim/buildings';
 import { cornersOf, framesOverlap, insideRect, isRotated, localSize, rotateRectAround } from '../src/sim/geom';
 import { UPPER_PLAN, walkinSeed } from '../src/sim/walkin';
 import { HOSPITAL_ARRIVAL_CLEARANCE, hospitalRoomSpot } from '../src/sim/hospitalSpawn';
@@ -2750,7 +2750,9 @@ function buildingSetCheck(): boolean {
       const type = b.use as keyof typeof PLAN;
       types.add(type);
       if (!PLAN[type]) return fail(`unknown trade ${b.use} seed ${seed}`);
-      const expected = (b.floors === 2 ? PLAN[type] : PLAN[type].filter((s) => s !== 'stairwell'))
+      // tagged shells (hardware store, police station) carry their own plan
+      const base = b.tag && TAG_PLAN[b.tag] ? TAG_PLAN[b.tag] : PLAN[type];
+      const expected = (b.floors === 2 ? base : base.filter((s) => s !== 'stairwell'))
         .slice().sort();
       const actual = b.rooms.map((r) => r.style).sort();
       if (sorted(expected) !== sorted(actual)) {
@@ -2798,7 +2800,10 @@ function buildingSetCheck(): boolean {
             return fail(`ground ${room.style} missing ${kind} ${seed} ${b.x | 0},${b.y | 0}`);
           }
         }
-        if (room.style !== 'stairwell' && inRoom.length < 5) {
+        // compact tagged shells have small back rooms with two door lanes; the
+        // interior audit allows them four pieces as well
+        const least = b.tag && TAG_PLAN[b.tag] ? 4 : 5;
+        if (room.style !== 'stairwell' && inRoom.length < least) {
           return fail(`ground ${room.style} too empty ${seed} ${b.x | 0},${b.y | 0}`);
         }
       }

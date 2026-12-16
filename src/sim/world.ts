@@ -1030,6 +1030,12 @@ export function genWorld(seed: number): World {
     if (p.angle !== 0) Object.assign(p.q, rotateRectAround(p.q, p.cx, p.cy, p.angle));
     rects.push(p.q);
   }
+
+  /* ---- parking: a driveway for every house that has room for one, and a
+     side lot for shops, offices, the clinic and the diner. Each strip must
+     run clear from the building to a drivable road, and a car stands on
+     about half of them. A private stream keeps every other placement. ---- */
+  addParking(rects, mulberry32((seed ^ 0x9a7c3e11) >>> 0));
   const doors = carved.doors;
   // stable ids let a saved run or a co-op guest regenerate the same upper floor
   let walkinId = 0;
@@ -1668,4 +1674,92 @@ export function flowDir(world: World, flow: Uint8Array, x: number, y: number): {
   }
   if (best === Infinity) return null;
   return { x: bx - x, y: by - y };
+}
+
+/** Driveways and side lots, appended after everything else is placed. */
+function addParking(rects: WorldRect[], rand: () => number): void {
+  const COLORS = ['#56616b', '#6b5344', '#445a4c', '#5a4a60', '#6a6553', '#4c4048', '#6e3f3a', '#3d4f63'];
+  const solid = (x: number, y: number, w: number, h: number, self: WorldRect): boolean =>
+    rects.some((q) => q !== self && (!q.pass || q.kind === 'parking' || q.kind === 'path' || q.kind === 'building' || q.kind === 'plaza') &&
+      x < q.x + q.w && x + w > q.x && y < q.y + q.h && y + h > q.y);
+  // the strip may come up to the kerb but never onto the carriageway
+  const hitsRoad = (x: number, y: number, w: number, h: number): boolean =>
+    DRIVABLE.some((r) => {
+      const pts = r.closed ? [...r.points, r.points[0]] : r.points;
+      for (let i = 0; i < pts.length - 1; i++) {
+        if (segRectGap(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, x, y, w, h) < r.w / 2 + 2) return true;
+      }
+      return false;
+    });
+  const reachesRoad = (x: number, y: number): boolean => onRoad(DRIVABLE, x, y, 16);
+  const buildings = rects.filter((b) => b.kind === 'building' && b.interior && !b.angle);
+  for (const b of buildings) {
+    const house = b.use === 'house';
+    const side = b.doorSide ?? 0;
+    // a driveway is a car wide; a business lot holds two or three cars side by side
+    const width = house ? 62 : 172;
+    const inward = side === 0 ? { x: 0, y: -1 } : side === 1 ? { x: 1, y: 0 } : side === 2 ? { x: 0, y: 1 } : { x: -1, y: 0 };
+    const along = side === 0 || side === 2;
+    const span = along ? b.w : b.h;
+    // try the two ends of the facade, then the middle of each half
+    for (const t of [0.1, 0.9 - width / span, 0.3, 0.7 - width / span]) {
+      const off = Math.max(10, Math.min(span - width - 10, span * t));
+      let placed: WorldRect | null = null;
+      for (let len = 40; len <= 300; len += 8) {
+        let x: number, y: number, w: number, h: number;
+        if (along) {
+          w = width; h = len;
+          x = b.x + off;
+          y = inward.y < 0 ? b.y - 4 - len : b.y + b.h + 4;
+        } else {
+          w = len; h = width;
+          y = b.y + off;
+          x = inward.x < 0 ? b.x - 4 - len : b.x + b.w + 4;
+        }
+        if (solid(x, y, w, h, b) || hitsRoad(x, y, w, h)) break;
+        // the far end of the strip must touch a drivable road
+        const ex = along ? x + w / 2 : inward.x < 0 ? x : x + w;
+        const ey = along ? (inward.y < 0 ? y : y + h) : y + h / 2;
+        if (reachesRoad(ex, ey)) {
+          placed = { x, y, w, h, kind: 'parking', tone: 0.5, detail: [], angle: 0, pass: true, tag: house ? 'driveway' : 'lot' };
+          break;
+        }
+      }
+      if (!placed) continue;
+      rects.push(placed);
+      // cars on it, nose to the building, clear of the road end
+      const cars = house ? (rand() < 0.55 ? 1 : 0) : 1 + Math.floor(rand() * 2);
+      for (let i = 0; i < cars; i++) {
+        const cw = along ? 34 : 74;
+        const ch = along ? 74 : 34;
+        const slot = house ? 0 : i;
+        const cx = along ? placed.x + 10 + slot * 56 + (house ? (placed.w - 34) / 2 - 10 : 0) : (inward.x < 0 ? placed.x + placed.w - cw - 8 : placed.x + 8);
+        const cy = along ? (inward.y < 0 ? placed.y + placed.h - ch - 8 : placed.y + 8) : placed.y + 10 + slot * 56 + (house ? (placed.h - 34) / 2 - 10 : 0);
+        if (along ? placed.h < ch + 16 : placed.w < cw + 16) continue;
+        if (solid(cx - 4, cy - 4, cw + 8, ch + 8, placed)) continue;
+        rects.push({
+          x: cx, y: cy, w: cw, h: ch, kind: 'car', tone: rand(), detail: [], angle: 0,
+          color: COLORS[Math.floor(rand() * COLORS.length)]
+        });
+      }
+      break;
+    }
+  }
+}
+
+/** Distance from a segment to an axis-aligned rect (0 when they touch). */
+function segRectGap(ax: number, ay: number, bx: number, by: number, x: number, y: number, w: number, h: number): number {
+  const inside = (px: number, py: number): boolean => px >= x && px <= x + w && py >= y && py <= y + h;
+  if (inside(ax, ay) || inside(bx, by)) return 0;
+  const edges: [number, number, number, number][] = [[x, y, x + w, y], [x + w, y, x + w, y + h], [x + w, y + h, x, y + h], [x, y + h, x, y]];
+  const cross = (p: number, q: number, r: number, s2: number, t: number, u: number): number => (r - p) * (u - q) - (s2 - q) * (t - p);
+  for (const [cx, cy, dx, dy] of edges) {
+    const d1 = cross(ax, ay, bx, by, cx, cy), d2 = cross(ax, ay, bx, by, dx, dy);
+    const d3 = cross(cx, cy, dx, dy, ax, ay), d4 = cross(cx, cy, dx, dy, bx, by);
+    if (d1 * d2 < 0 && d3 * d4 < 0) return 0;
+  }
+  let best = Math.min(segDist(ax, ay, x, y, x + w, y), segDist(ax, ay, x + w, y, x + w, y + h), segDist(ax, ay, x, y + h, x + w, y + h), segDist(ax, ay, x, y, x, y + h),
+    segDist(bx, by, x, y, x + w, y), segDist(bx, by, x + w, y, x + w, y + h), segDist(bx, by, x, y + h, x + w, y + h), segDist(bx, by, x, y, x, y + h));
+  for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) best = Math.min(best, segDist(px, py, ax, ay, bx, by));
+  return best;
 }
