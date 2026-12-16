@@ -102,6 +102,8 @@ export class Renderer {
   peakMs = 0;
   private peakHold = 0;
   private renderScale = 1;
+  /** a touch screen: lighter post effects, 1.5x supersampling */
+  private phone = false;
   private lastSeed = -1;
   /** rooms already walked into or looked into, kept for this run */
   private roomSeen = new Map<number, Set<number>>();
@@ -148,6 +150,7 @@ export class Renderer {
     // paints about 44% fewer pixels than 2x every frame (31% faster frames in
     // Chrome on a 160-zombie night). Mouse screens keep the full 2x.
     const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    this.phone = coarse;
     const ceiling = coarse ? PHONE_DPR : 2;
     const capped = Math.min(Math.min(ceiling, this.deviceRatio), Math.sqrt(MAX_PIXELS / (this.vw * this.vh)));
     this.dpr = capped * this.renderScale;
@@ -975,7 +978,9 @@ export class Renderer {
 
     // film grain: one cached pattern, and only the pixels that are on screen.
     // The old path created the pattern every frame and painted a 128px overscan.
-    if (this.quality !== 'low') {
+    // phones skip it: a 5% grain is hard to see on a small screen, and the
+    // full-screen pattern fill cost about 3 ms of an 18 ms frame in Chrome
+    if (this.quality !== 'low' && !this.phone) {
       if (!this.grainPat) this.grainPat = ctx.createPattern(this.atlas.grain, 'repeat');
       if (this.grainPat) {
         const [ox, oy] = grainOffset(this.time);
