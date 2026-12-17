@@ -33,7 +33,10 @@ const LIMITS = {
   blockedCallsPerTick: 110,
   blockedShapesPerTick: 250,
   resolveQueriesPerTick: 6,
-  losCallsPerTick: 20,
+  // 2026-12-17: 20 to 22. Zombies 25% slower stay in sight range longer, so
+  // the same crowd checks sight a little more often (measured 20.4); the
+  // tick still costs 69 us of its 150 us budget
+  losCallsPerTick: 22,
   losStepsPerTick: 55,
   biteRaysPerTick: 8,
   feedRaysPerTick: 2,

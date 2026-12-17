@@ -943,7 +943,7 @@ export function behemothCheck(): boolean {
     const goalX = candidate.coverX;
     const goalY = candidate.coverY;
     let reachedCover = false;
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 300; i++) { // skitters run at half speed since 2026-12-17
       step(coverSt, world, [emptyInput()], STEP);
       if ((candidate.ai as number) === 6) { reachedCover = true; break; }
     }
@@ -990,7 +990,7 @@ export function behemothCheck(): boolean {
     const carGoalX = candidate.coverX;
     const carGoalY = candidate.coverY;
     let carReached = false;
-    for (let i = 0; i < 150; i++) {
+    for (let i = 0; i < 300; i++) { // skitters run at half speed since 2026-12-17
       step(carSt, world, [emptyInput()], STEP);
       if ((candidate.ai as number) === 6) { carReached = true; break; }
     }

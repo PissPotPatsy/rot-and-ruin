@@ -6,7 +6,7 @@ import {
   CRIT_BASE, CRIT_MUL, DODGE_COOLDOWN, DODGE_COST, DODGE_IFRAMES, DODGE_SPEED,
   BALLBAG_BURST, DODGE_TIME, ENEMIES, FLARE_LIFE, FLARE_MAX, FLARE_SPEED, LURE_LIFE, LURE_MAX, PERKS, PLAYER_R, SPRINT_MUL,
   STAMINA_DRAIN, STAMINA_REGEN, STAMINA_WAIT, VICTIM_TURN_DELAY, WEAPONS, WEAPON_ORDER, WORLD_H, WORLD_W, xpFor,
-  FIRE_DPS, FIRE_LIFE, FIRE_PLAYER_SHARE, FIRE_R
+  FIRE_DPS, FIRE_LIFE, FIRE_PLAYER_SHARE, FIRE_R, SKITTER_COVER_T
 } from './config';
 import type {
   FloorWeapon, WeaponSlot, Crate, EnemyState, ExplodeSource, GrenadeKind, ImpactMaterial, PickupKind, PlayerInput, PlayerState, SimState, WeaponId, WeaponWall, World
@@ -636,7 +636,7 @@ export function killEnemy(st: SimState, e: EnemyState, owner: number): void {
       s.vy = Math.sin(a) * rngRange(st, 120, 220);
       s.aware = 1.4;
       s.ai = 5;
-      s.aiT = 1.8;
+      s.aiT = SKITTER_COVER_T;
       s.abilityCd = 0;
       if (target) {
         s.lx = target.x;

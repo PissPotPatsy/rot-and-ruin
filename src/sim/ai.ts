@@ -1,5 +1,5 @@
 import { TAU, clamp, dist, dist2, rngNext, rngRange } from '../core';
-import { ENEMIES, ENEMY_KINDS, FEED_ENTER, LURE_IGNORE, LURE_RADIUS, MAX_ENEMIES, TURN_RISE, WAVE_DUR, WAVE_MODIFIERS, flashlightPower } from './config';
+import { ENEMIES, ENEMY_KINDS, FEED_ENTER, LURE_IGNORE, LURE_RADIUS, MAX_ENEMIES, SKITTER_COVER_T, SKITTER_FLANK_T, TURN_RISE, WAVE_DUR, WAVE_MODIFIERS, flashlightPower } from './config';
 import type { EnemyKind, EnemyState, PlayerState, SimState, WallMark, World, WorldRect } from './types';
 import { addDecal, damagePlayer, explode, makeDecalRoom } from './act';
 import { spawnEnemy } from './spawn';
@@ -892,7 +892,7 @@ export function updateEnemies(st: SimState, world: World, stepDt: number): void 
           steer(st, world, e, e.coverX, e.coverY, dt, 1.25, grid, false);
           if (e.aiT <= 0 || dist(e.x, e.y, e.coverX, e.coverY) < 22) {
             e.ai = ENEMY_AI.flank;
-            e.aiT = 0.9;
+            e.aiT = SKITTER_FLANK_T;
             const t = skitterFlank(world, e, p, side);
             e.coverX = t.x;
             e.coverY = t.y;
@@ -908,7 +908,7 @@ export function updateEnemies(st: SimState, world: World, stepDt: number): void 
             const cover = skitterCover(world, e, p);
             if (cover) {
               e.ai = ENEMY_AI.cover;
-              e.aiT = 1.8;
+              e.aiT = SKITTER_COVER_T;
               e.coverX = cover.x;
               e.coverY = cover.y;
               e.abilityCd = 3.4;

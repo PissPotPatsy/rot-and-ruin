@@ -140,6 +140,29 @@ Survivors cost about 4% of the simulation themselves; most of their cost is
 the four zombies each holdout starts with, which the far-zombie rule now
 handles.
 
+## Second night's fixes (2026-12-17)
+
+- Zombies no longer stick to you. Two causes: dogs, skitters and babies ran
+  as fast as a running survivor or faster, and nothing pushed a zombie back
+  out of a player's body, so a fast one ended up on top of you. Now a zombie
+  can touch you and bite but is pushed back out every step, and no ordinary
+  zombie cruises faster than 185 (a running survivor does 206) at any wave.
+- Speeds: every zombie 25% slower (dogs too), the ball bag's skitters 50%
+  slower; the abomination boss is unchanged. A skitter's cover and flank
+  timers doubled to match.
+- Loadout: knife (or nail bat), two guns, throwables. A third gun swaps for
+  the one in hand and the old one drops with its rounds; standing on a gun
+  with both slots full, the use button (+ / E) swaps. Old saves load with two.
+- Molotov: crafted from 2 chem, 1 cloth, 1 scrap. It breaks on the first
+  wall or zombie, leaves fire for 6.5 s that burns the dead (34/s) and the
+  living at a third of that. Breaking glass is heard 700 px away; key 7.
+- Sounds: each weapon reloads the way it is built (pistol magazine and slide,
+  SMG magazine and charging handle, shotgun shell by shell then the pump,
+  rifle bolt and magazine), scaled to the real reload time. Throwables no
+  longer play gun clicks when the next one comes out. The nail bat has a
+  lower, heavier swing than the knife.
+- The weapon panel shows what the switch button changes to next.
+
 ## Checks
 
 Every `npm test` gate passes, including `feeding` (re-pinned to the new rooms)

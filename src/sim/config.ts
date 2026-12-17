@@ -183,6 +183,11 @@ export interface EnemyDef {
 /* 2026-12-17 speeds: every zombie 25% slower than before (dogs too), the ball
    bag's skitters 50% slower. Before, dogs, skitters and babies matched or beat
    a running survivor and stuck to them. The abomination boss is unchanged. */
+/** How long a skitter runs for cover and then for your flank before it gives
+    up and charges. Doubled with its speed halved, so it still gets there. */
+export const SKITTER_COVER_T = 3.6;
+export const SKITTER_FLANK_T = 1.8;
+
 /** No ordinary zombie spawns faster than this: 90% of a survivor's run (206). */
 export const ENEMY_SPEED_CAP = 185;
 
