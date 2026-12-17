@@ -257,6 +257,17 @@ function drawWeapon(ctx: CanvasRenderingContext2D, p: PlayerState, recoil: numbe
     ctx.stroke();
     ctx.fillStyle = 'rgba(240,250,240,0.5)';
     ctx.fillRect(8, -2.4, 7, 1.2);
+  } else if (def.thrown === 'molotov') {
+    // a bottle by the neck, rag smouldering
+    ctx.fillStyle = '#3f6a44';
+    ctx.beginPath();
+    ctx.ellipse(1, -1, 5.5, 3.2, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillRect(5, -2.4, 4, 2.6);
+    ctx.fillStyle = 'rgba(255,170,70,0.85)';
+    ctx.beginPath();
+    ctx.arc(10, -1.2, 1.8, 0, TAU);
+    ctx.fill();
   } else if (def.thrown) {
     ctx.fillStyle = def.thrown === 'frag' ? '#6c5a32' : '#7d867c';
     ctx.beginPath();

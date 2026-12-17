@@ -6,7 +6,7 @@
 
 import type { InputState } from '../core';
 
-export type WeaponId = 'knife' | 'pistol' | 'smg' | 'shotgun' | 'rifle' | 'frag' | 'smoke';
+export type WeaponId = 'knife' | 'pistol' | 'smg' | 'shotgun' | 'rifle' | 'frag' | 'smoke' | 'molotov';
 
 /** The acoustic room a survivor stands in. The street is the outdoor mix. */
 export type RoomZone =
@@ -150,7 +150,7 @@ export interface Projectile {
   trail: number;
 }
 
-export type GrenadeKind = 'frag' | 'smoke';
+export type GrenadeKind = 'frag' | 'smoke' | 'molotov';
 export type ExplodeSource = 'bloater' | 'barrel';
 export type SlamKind = 'brute' | 'ballbag' | 'abomination';
 /** acid glob hits a survivor, splashes on geometry, or a toxic cloud burns. */
@@ -185,7 +185,8 @@ export interface Flare {
 
 export interface Cloud {
   id: number;
-  kind: 'smoke' | 'toxic';
+  /** fire: a molotov's burning pool */
+  kind: 'smoke' | 'toxic' | 'fire';
   x: number;
   y: number;
   r: number;
@@ -282,6 +283,9 @@ export interface FloorWeapon {
   angle: number;
   weapon: WeaponId;
   taken: boolean;
+  /** a gun a player put down keeps its rounds */
+  mag?: number;
+  reserve?: number;
 }
 
 export interface Decal {
@@ -311,7 +315,7 @@ export type PlayerInput = InputState;
 export type SimEvent =
   | { t: 'shot'; x: number; y: number; a: number; weapon: WeaponId; player: number; npc?: boolean }
   | { t: 'dry' }
-  | { t: 'reload'; player: number }
+  | { t: 'reload'; player: number; weapon?: WeaponId; secs?: number }
   | { t: 'reloaded' }
   | { t: 'hit'; x: number; y: number; dmg: number; crit: boolean; target?: ImpactMaterial }
   | { t: 'attack'; x: number; y: number; kind: EnemyKind }
@@ -325,7 +329,7 @@ export type SimEvent =
   | { t: 'crate'; x: number; y: number; kind: PickupKind }
   | { t: 'turn'; x: number; y: number; kind: EnemyKind }
   | { t: 'switch'; player: number }
-  | { t: 'melee'; x: number; y: number; a: number }
+  | { t: 'melee'; x: number; y: number; a: number; heavy?: boolean }
   | { t: 'dodge'; x: number; y: number; a: number }
   | { t: 'flash'; on: boolean }
   | { t: 'acid'; x: number; y: number; impact: AcidImpact }

@@ -5,7 +5,7 @@ import { WAVE_MODIFIERS, WEAPONS, flashlightLit, xpFor } from '../sim/config';
 import type { PlayerState, SimState, WeaponWall, World } from '../sim/types';
 import type { TouchUI } from '../input';
 import { dayPhase } from '../sim/state';
-import { magSize, nearestWall } from '../sim/act';
+import { floorSwapUnder, magSize, nearestWall, swapTarget } from '../sim/act';
 import { hiddenAt, type RoomView } from './rooms';
 import { framesOverlap } from '../sim/geom';
 
@@ -557,6 +557,18 @@ export class Hud {
     ctx.font = `800 ${small ? 9 : 10}px ${MONO}`;
     ctx.fillStyle = AMBER;
     ctx.fillText(small ? def.short : def.name, labelX, y + 16);
+    // what the switch button changes to: with two guns, a knife and throwables
+    // it is not always obvious which comes next
+    if (p.arsenal.length > 1) {
+      const next = p.arsenal[(p.cur + 1) % p.arsenal.length];
+      if (next) {
+        ctx.textAlign = 'right';
+        ctx.font = `700 8px ${MONO}`;
+        ctx.fillStyle = 'rgba(214,216,200,0.5)';
+        ctx.fillText(`NEXT ${WEAPONS[next.id].short}`, right - (small ? 8 : 10), y + 15);
+        ctx.textAlign = 'left';
+      }
+    }
 
     if (isMelee) {
       ctx.textAlign = 'right';
@@ -723,11 +735,19 @@ export class Hud {
 
   private drawWallPrompts(ctx: CanvasRenderingContext2D, L: HudLayout, st: SimState, me: PlayerState): void {
     if (!me.alive) return;
-    const w = nearestWall(st, me);
-    if (!w) return;
     const y = L.touch
       ? L.touch.frame.strip.y + L.touch.frame.strip.h + 16
       : L.h - (L.compact ? 142 : 64);
+    // a gun on the floor with both slots full: the use button swaps
+    const swap = floorSwapUnder(st, me);
+    if (swap) {
+      const out = swapTarget(me, swap.weapon);
+      const action = L.touch ? 'TAP + TO SWAP' : '[E] SWAP';
+      this.promptBox(ctx, L, `${action} ${out ? WEAPONS[out.id].short : ''} FOR ${WEAPONS[swap.weapon].short}`, true, y);
+      return;
+    }
+    const w = nearestWall(st, me);
+    if (!w) return;
     this.wallPrompt(ctx, L, me, w, y);
   }
 
@@ -739,9 +759,16 @@ export class Hud {
     const can = p.cash >= wall.price;
     const action = L.touch ? 'TAP + TO BUY' : '[E] BUY';
     const name = wall.stock === 'ammo' ? 'AMMO' : wall.stock === 'lure' ? 'NOISEMAKER' : def.short;
+    // a third gun replaces one: say which
+    const out = wall.stock ? null : swapTarget(p, wall.weapon);
+    const drops = out ? ` · DROPS ${WEAPONS[out.id].short}` : '';
     const text = can
-      ? `${action} ${name}  $${wall.price}`
+      ? `${action} ${name}  $${wall.price}${drops}`
       : `NEED $${wall.price} FOR ${name}`;
+    this.promptBox(ctx, L, text, can, y);
+  }
+
+  private promptBox(ctx: CanvasRenderingContext2D, L: HudLayout, text: string, can: boolean, y: number): void {
     ctx.font = `800 10px ${MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

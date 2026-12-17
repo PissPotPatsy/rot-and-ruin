@@ -1,4 +1,5 @@
 import { restoreBarricades } from './barricade';
+import { GUN_SLOTS } from './act';
 import { clamp, writeRun } from '../core';
 import type { RunPartnerSave, RunPendingSave, RunSave, RunWeaponSave } from '../core';
 import { ENEMIES, FLARE_MAX, LURE_MAX, PERKS_BY_ID, WEAPONS, WORLD_H, WORLD_W } from './config';
@@ -94,6 +95,13 @@ function cleanArsenal(list: RunWeaponSave[]): { slots: WeaponSlot[]; repaired: b
       reserve: Number.isFinite(w.reserve) ? Math.max(0, Math.floor(w.reserve)) : 0
     });
     if (slots.length >= 6) break;
+  }
+  // older saves could carry every gun; keep the first two
+  let guns = 0;
+  for (let i = 0; i < slots.length; i++) {
+    const def = WEAPONS[slots[i].id];
+    if (def.melee || def.thrown) continue;
+    if (++guns > GUN_SLOTS) slots.splice(i--, 1);
   }
   if (slots.length === 0) return { slots: starterArsenal(), repaired: true };
   return { slots, repaired: false };

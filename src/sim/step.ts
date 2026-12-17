@@ -81,6 +81,7 @@ export function step(st: SimState, world: World, inputs: PlayerInput[], dt = STE
   updateEnemies(st, world, dt);
   updateSurvivors(st, world, dt);
   updateBarricades(st, world, dt);
+  keepOffPlayers(st, world);
   updateFeeding(st, world, dt);
   updateTurns(st, dt);
   if (perf.timing) perf.aiMs += performance.now() - aiStart;
@@ -100,4 +101,37 @@ export function drainEvents(st: SimState): SimEvent[] {
   const out = st.events;
   st.events = [];
   return out;
+}
+
+/** How far a zombie's body may press into a player's before it is pushed back. */
+const BODY_GIVE = 3;
+
+/** A zombie can touch a player and bite, but never stands inside them: a fast
+    one used to end up on top of the survivor, moving with them, too close to
+    turn away from or aim at. Only the zombie moves; bosses shove as before. */
+function keepOffPlayers(st: SimState, world: World): void {
+  for (const p of st.players) {
+    if (!p.alive) continue;
+    for (const e of st.enemies) {
+      if (e.hp <= 0 || e.boss) continue;
+      const min = p.r + e.r - BODY_GIVE;
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      if (Math.abs(dx) >= min || Math.abs(dy) >= min) continue;
+      const d = Math.hypot(dx, dy);
+      if (d >= min) continue;
+      // dead centre: push it back the way it faces
+      const nx = d > 0.001 ? dx / d : -Math.cos(e.angle);
+      const ny = d > 0.001 ? dy / d : -Math.sin(e.angle);
+      e.x = p.x + nx * min;
+      e.y = p.y + ny * min;
+      // and it loses the speed it had into the player
+      const into = e.vx * -nx + e.vy * -ny;
+      if (into > 0) {
+        e.vx += nx * into;
+        e.vy += ny * into;
+      }
+      resolveCircle(world, e);
+    }
+  }
 }

@@ -165,7 +165,7 @@ export class FX {
     for (const e of events) {
       switch (e.t) {
         case 'shot': {
-          if (e.weapon === 'frag' || e.weapon === 'smoke') {
+          if (e.weapon === 'frag' || e.weapon === 'smoke' || e.weapon === 'molotov') {
             this.burst(e.x + Math.cos(e.a) * 18, e.y + Math.sin(e.a) * 18, 'smoke', 4, 40, 0.4, 3, 'rgba(190,196,182,0.4)', 1.2, e.a);
             break;
           }
@@ -230,7 +230,13 @@ export class FX {
           break;
         }
         case 'explode': {
-          if (e.kind === 'smoke') {
+          if (e.kind === 'molotov') {
+            // glass flies, then the fuel goes up in a soft ball
+            this.burst(e.x, e.y, 'spark', 14, 260, 0.3, 1.6, 'rgba(200,236,210,0.85)');
+            this.ring(e.x, e.y, 8, e.r * 0.9, 0.35, 'rgba(255,150,60,0.5)', 5);
+            this.burst(e.x, e.y, 'ember', 22, 200, 0.9, 3, 'rgba(255,168,70,0.95)');
+            this.burst(e.x, e.y, 'smoke', 8, 70, 1.6, 14, 'rgba(40,34,30,0.45)');
+          } else if (e.kind === 'smoke') {
             this.ring(e.x, e.y, 10, e.r, 0.4, 'rgba(210,216,206,0.35)', 4);
             this.burst(e.x, e.y, 'smoke', 20, 120, 1.3, 12, 'rgba(206,212,200,0.30)');
           } else {

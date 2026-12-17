@@ -6,7 +6,7 @@
 import { createState, createWalkinState, getWorld, walkinStairSpawns, registerWorld } from '../src/sim/state';
 import { step } from '../src/sim/step';
 import { spawnEnemy } from '../src/sim/spawn';
-import { alertNoise, choosePerk, explode, SPRINT_NOISE } from '../src/sim/act';
+import { alertNoise, choosePerk, explode, giveWeapon, GUN_SLOTS, isGun, SPRINT_NOISE } from '../src/sim/act';
 import { buildRunSave, resumeRun } from '../src/sim/save';
 import { blocked, buildingAt } from '../src/sim/world';
 import { carryFollowers, placeSurvivors, updateSurvivors } from '../src/sim/survivors';
@@ -585,6 +585,132 @@ function senseCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']
   for (const m of bad) fail(`sense: ${m}`);
 }
 
+/** Two guns and a melee weapon: a third gun swaps for the one in hand, the
+    old one drops with its rounds, and the use button takes a floor gun. */
+function loadoutCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const world = getWorld(424242);
+  const st = createState(424242, 1);
+  st.enemies.length = 0;
+  st.spawnRadius = 1e5;
+  const p = st.players[0];
+  const bad: string[] = [];
+  const guns = (): string[] => p.arsenal.filter((w) => isGun(w.id)).map((w) => w.id);
+  giveWeapon(st, p, 'smg', p.x, p.y);
+  if (guns().length !== 2) bad.push(`after one pickup: ${guns().join(',')}`);
+  // holding the SMG with 7 in the mag, a shotgun replaces it
+  const smg = p.arsenal.find((w) => w.id === 'smg')!;
+  smg.mag = 7;
+  smg.reserve = 33;
+  const dropsBefore = (st.floorWeapons ?? []).length;
+  giveWeapon(st, p, 'shotgun', p.x, p.y);
+  const now = guns();
+  metrics.loadoutAfterThird = now.join(',');
+  if (now.length !== GUN_SLOTS) bad.push(`carrying ${now.length} guns`);
+  if (now.includes('smg') || !now.includes('shotgun') || !now.includes('pistol')) bad.push(`wrong gun replaced: ${now.join(',')}`);
+  if (!p.arsenal.some((w) => w.id === 'knife')) bad.push('the knife was dropped');
+  if (p.arsenal[p.cur]?.id !== 'shotgun') bad.push('the new gun is not in hand');
+  const dropped = (st.floorWeapons ?? []).slice(dropsBefore).find((f) => f.weapon === 'smg');
+  if (!dropped || dropped.mag !== 7 || dropped.reserve !== 33) bad.push('the SMG did not drop with its rounds');
+  // standing on it with full slots does not take it...
+  if (dropped) {
+    p.x = dropped.x;
+    p.y = dropped.y;
+    step(st, world, [emptyInput(0)]);
+    st.events.length = 0;
+    if (dropped.taken) bad.push('walking onto a gun with full slots took it');
+    // ...the use button swaps it back for the shotgun in hand
+    step(st, world, [{ ...emptyInput(0), presses: PRESS.medkit }]);
+    st.events.length = 0;
+    const back = guns();
+    if (!dropped.taken || !back.includes('smg') || back.includes('shotgun')) bad.push(`use did not swap: ${back.join(',')}`);
+    const smg2 = p.arsenal.find((w) => w.id === 'smg');
+    if (smg2 && (smg2.mag !== 7 || smg2.reserve !== 33)) bad.push('the SMG came back without its rounds');
+  }
+  // an old save with four guns loads with two
+  const save = buildRunSave(st)!;
+  save.player.arsenal = [
+    { id: 'knife', mag: 0, reserve: 0 }, { id: 'pistol', mag: 12, reserve: 40 }, { id: 'smg', mag: 30, reserve: 60 },
+    { id: 'shotgun', mag: 6, reserve: 12 }, { id: 'rifle', mag: 5, reserve: 10 }, { id: 'frag', mag: 1, reserve: 1 }
+  ];
+  const loaded = resumeRun(save).players[0].arsenal.filter((w) => isGun(w.id)).length;
+  if (loaded !== GUN_SLOTS) bad.push(`an old save loaded with ${loaded} guns`);
+  for (const m of bad) fail(`loadout: ${m}`);
+}
+
+/** A crafted molotov breaks where it lands and burns the dead in a pool. */
+function molotovCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const world = getWorld(424242);
+  const st = createState(424242, 1);
+  st.enemies.length = 0;
+  st.spawnRadius = 1e5;
+  const p = st.players[0];
+  p.hp = p.maxHp = 100;
+  const bad: string[] = [];
+  p.mats = { chem: 2, cloth: 1, scrap: 1 };
+  if (!craft(st, 0, 'molotov', world)) bad.push('could not craft a molotov');
+  const bottle = p.arsenal.find((w) => w.id === 'molotov');
+  if (!bottle || bottle.mag !== 1) bad.push('the molotov is not in the arsenal');
+  // find open ground ahead and throw it there
+  let aim = 0;
+  for (let a = 0; a < 8; a++) {
+    const ang = (a / 8) * Math.PI * 2;
+    let clear = true;
+    for (let d = 30; d <= 260; d += 20) if (blocked(world, p.x + Math.cos(ang) * d, p.y + Math.sin(ang) * d, 12)) clear = false;
+    if (clear) { aim = ang; break; }
+  }
+  const z = spawnEnemy(st, 'shambler', p.x + Math.cos(aim) * 240, p.y + Math.sin(aim) * 240);
+  z.speed = 0;
+  const hp0 = z.hp;
+  p.cur = p.arsenal.findIndex((w) => w.id === 'molotov');
+  let fire = false;
+  for (let t = 0; t < 60 * 4; t++) {
+    settle(st);
+    z.speed = 0;
+    step(st, world, [{ ...emptyInput(aim), fire: t === 2 }]);
+    if (st.events.some((e) => e.t === 'explode' && e.kind === 'molotov')) fire = true;
+    st.events.length = 0;
+  }
+  metrics.molotovBurned = Math.round(hp0 - Math.max(0, z.hp));
+  if (!fire) bad.push('the bottle never broke');
+  if (!st.clouds.some((c) => c.kind === 'fire') && fire && hp0 - z.hp <= 0) bad.push('no fire pool');
+  if (!(hp0 - z.hp > 40)) bad.push(`the zombie took only ${metrics.molotovBurned} from the fire`);
+  if (p.hp < 100) bad.push('the thrower was burned from 240 px away');
+  for (const m of bad) fail(`molotov: ${m}`);
+}
+
+/** Nothing ordinary outruns a running survivor, at any wave, and no zombie
+    stands inside a player's body. */
+function speedCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const world = getWorld(424242);
+  const bad: string[] = [];
+  const st0 = createState(424242, 1);
+  st0.wave = 30;
+  for (const kind of ['shambler', 'runner', 'dog', 'stalker', 'skitter', 'baby'] as const) {
+    const e = spawnEnemy(st0, kind, 0, 0);
+    if (e.speed >= st0.players[0].speed) bad.push(`${kind} at wave 30 runs ${Math.round(e.speed)}`);
+  }
+  for (const kind of ['dog', 'baby', 'skitter'] as const) {
+    const st = createState(424242, 1);
+    st.enemies.length = 0;
+    st.spawnRadius = 1e5;
+    st.wave = 30;
+    const p = st.players[0];
+    p.hp = p.maxHp = 1e9;
+    const e = spawnEnemy(st, kind, p.x - p.r - 12, p.y);
+    e.hp = e.maxHp = 1e9;
+    e.aware = 2;
+    let inside = 0;
+    for (let t = 0; t < 120; t++) {
+      step(st, world, [{ ...emptyInput(0), mx: t < 60 ? 1 : -1 }]);
+      st.events.length = 0;
+      if (Math.hypot(e.x - p.x, e.y - p.y) < p.r + e.r - 4) inside++;
+    }
+    metrics[`overlap_${kind}`] = inside;
+    if (inside > 0) bad.push(`a ${kind} stood inside the player for ${inside} ticks`);
+  }
+  for (const m of bad) fail(`speed: ${m}`);
+}
+
 export function featureAudit(): FeatureReport {
   const failures: string[] = [];
   const metrics: FeatureReport['metrics'] = {};
@@ -596,6 +722,9 @@ export function featureAudit(): FeatureReport {
   barricadeCheck(fail, metrics);
   interestCheck(fail, metrics);
   senseCheck(fail, metrics);
+  loadoutCheck(fail, metrics);
+  molotovCheck(fail, metrics);
+  speedCheck(fail, metrics);
   autoCheck(fail, metrics);
   netCheck(fail, metrics);
   return { ok: failures.length === 0, failures, metrics };

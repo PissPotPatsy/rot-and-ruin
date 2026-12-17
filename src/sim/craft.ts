@@ -38,7 +38,8 @@ export const RECIPES: Recipe[] = [
   { id: 'flare', name: 'ROAD FLARE', desc: '+1 flare', cost: { chem: 1, cloth: 1 } },
   { id: 'ammo', name: 'HANDLOADS', desc: 'Half a box for every gun', cost: { scrap: 2, chem: 1 } },
   { id: 'bat', name: 'NAIL BAT', desc: 'Melee hits much harder and reaches further', cost: { scrap: 1, nails: 3, tape: 2 } },
-  { id: 'board', name: 'BOARD UP', desc: 'Planks across the doorway you stand in', cost: { scrap: 2, nails: 2 } }
+  { id: 'board', name: 'BOARD UP', desc: 'Planks across the doorway you stand in', cost: { scrap: 2, nails: 2 } },
+  { id: 'molotov', name: 'MOLOTOV', desc: '+1 fire bottle: burns the dead for 6s', cost: { chem: 2, cloth: 1, scrap: 1 } }
 ];
 
 /** What each kind of furniture tends to hold, as weights. */
@@ -258,7 +259,16 @@ export function craft(st: SimState, slot: number, id: string, world?: World): bo
   } else if (id === 'ammo') {
     ok = addAmmo(p, 0.5);
   } else if (id === 'bat') {
-    p.nailBat = true;
+    // a second bat would only waste the nails
+    if (p.nailBat) ok = false;
+    else p.nailBat = true;
+  } else if (id === 'molotov') {
+    const bottle = p.arsenal.find((w) => w.id === 'molotov');
+    if (bottle) {
+      if (bottle.mag + bottle.reserve >= WEAPONS.molotov.reserveMax) ok = false;
+      else if (bottle.mag <= 0) bottle.mag = 1;
+      else bottle.reserve++;
+    } else p.arsenal.push({ id: 'molotov', mag: 1, reserve: 0 });
   } else if (id === 'board') {
     if (!world || !boardUp(st, world, p)) {
       p.lootMsg = 'STAND IN A DOORWAY';

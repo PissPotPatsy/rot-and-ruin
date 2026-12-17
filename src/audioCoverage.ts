@@ -9,7 +9,7 @@ import type { EnemyAIState } from './sim/lifecycle';
 export type SoundBus = 'sfx' | 'ambient' | 'ui' | 'door';
 type ClipMethod =
   | 'shot' | 'throwGrenade' | 'dry' | 'reload' | 'reloaded' | 'hit' | 'impact'
-  | 'bite' | 'kill' | 'cash' | 'boom' | 'smoke' | 'bloaterBurst' | 'barrelBoom'
+  | 'bite' | 'kill' | 'cash' | 'boom' | 'smoke' | 'molotov' | 'bloaterBurst' | 'barrelBoom'
   | 'flare' | 'hurt' | 'heal' | 'buy' | 'pickup' | 'crate' | 'switchWeapon'
   | 'melee' | 'dodge' | 'wave' | 'levelReady' | 'scream' | 'growl' | 'feed'
   | 'slam' | 'gib' | 'summon' | 'spit' | 'acidGlob' | 'acidWall' | 'acidCloud'
@@ -54,6 +54,7 @@ for (const id of ['pistol', 'smg', 'shotgun', 'rifle'] as const) {
 }
 SOUND_CUES['shot:frag'] = cue('shot:frag', 'sfx', 2, 'throwGrenade');
 SOUND_CUES['shot:smoke'] = cue('shot:smoke', 'sfx', 2, 'throwGrenade');
+SOUND_CUES['shot:molotov'] = cue('shot:molotov', 'sfx', 2, 'throwGrenade');
 SOUND_CUES.dry = cue('dry', 'sfx', 2, 'dry');
 SOUND_CUES.reload = cue('reload', 'sfx', 3, 'reload');
 SOUND_CUES.reloaded = cue('reloaded', 'sfx', 2, 'reloaded');
@@ -74,6 +75,7 @@ SOUND_CUES['kill:boss'] = cue('kill:boss', 'sfx', 5, 'kill');
 SOUND_CUES.cash = cue('cash', 'sfx', 2, 'cash');
 SOUND_CUES['explode:frag'] = cue('explode:frag', 'sfx', 4, 'boom');
 SOUND_CUES['explode:smoke'] = cue('explode:smoke', 'sfx', 2, 'smoke');
+SOUND_CUES['explode:molotov'] = cue('explode:molotov', 'sfx', 3, 'molotov');
 SOUND_CUES['explode:bloater'] = cue('explode:bloater', 'sfx', 4, 'bloaterBurst');
 SOUND_CUES['explode:barrel'] = cue('explode:barrel', 'sfx', 4, 'barrelBoom');
 SOUND_CUES.flare = cue('flare', 'sfx', 2, 'flare');
@@ -190,6 +192,7 @@ export const AUDIO_AUDIT_EVENTS: SimEvent[] = [
   { t: 'shot', x: 0, y: 0, a: 0, weapon: 'rifle', player: 0 },
   { t: 'shot', x: 0, y: 0, a: 0, weapon: 'frag', player: 0 },
   { t: 'shot', x: 0, y: 0, a: 0, weapon: 'smoke', player: 0 },
+  { t: 'shot', x: 0, y: 0, a: 0, weapon: 'molotov', player: 0 },
   { t: 'dry' },
   { t: 'reload', player: 0 },
   { t: 'reloaded' },
@@ -203,6 +206,7 @@ export const AUDIO_AUDIT_EVENTS: SimEvent[] = [
   { t: 'cash', x: 0, y: 0, amount: 3 },
   { t: 'explode', x: 0, y: 0, r: 20, kind: 'frag' },
   { t: 'explode', x: 0, y: 0, r: 20, kind: 'smoke' },
+  { t: 'explode', x: 0, y: 0, r: 20, kind: 'molotov' },
   ...EXPLODE_SOURCES.map((source): SimEvent => ({ t: 'explode', x: 0, y: 0, r: 20, kind: 'frag', source })),
   { t: 'flare', x: 0, y: 0 },
   { t: 'hurt', x: 0, y: 0, dmg: 1, player: 0 },

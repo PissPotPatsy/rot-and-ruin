@@ -610,6 +610,15 @@ export class Renderer {
       });
     }
     for (const c of st.clouds) {
+      if (c.kind === 'fire') {
+        // fire lights the street around it and flickers
+        const k = Math.min(1, (c.max - c.life) / 0.25) * Math.min(1, c.life / 1.5);
+        lights.push({
+          x: c.x, y: c.y, r: c.r * 2.4, color: [255, 150, 70],
+          intensity: k * (0.72 + Math.sin(this.time * 17 + c.seed * 9) * 0.06 + Math.sin(this.time * 7.3) * 0.05)
+        });
+        continue;
+      }
       if (c.kind !== 'toxic') continue;
       lights.push({ x: c.x, y: c.y, r: c.r * 0.9, color: [150, 210, 70], intensity: 0.28 });
     }
@@ -929,6 +938,26 @@ export class Renderer {
       ctx.beginPath();
       ctx.ellipse(3, 4, 6, 4, 0, 0, TAU);
       ctx.fill();
+      if (g.kind === 'molotov') {
+        // a green bottle with a burning rag in its neck
+        ctx.fillStyle = '#3f6a44';
+        ctx.beginPath();
+        ctx.ellipse(-1, 0, 6.5, 3.6, 0, 0, TAU);
+        ctx.fill();
+        ctx.fillRect(4, -1.6, 4, 3.2);
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(200,230,200,0.35)';
+        ctx.fillRect(-4, -2.4, 5, 1.2);
+        ctx.restore();
+        const fl = 0.7 + Math.sin(this.time * 31 + g.id) * 0.3;
+        ctx.fillStyle = `rgba(255,170,60,${0.85 * fl})`;
+        ctx.beginPath();
+        ctx.arc(g.x + Math.cos(g.spin) * 8, g.y + Math.sin(g.spin) * 8, 3.2 * fl, 0, TAU);
+        ctx.fill();
+        continue;
+      }
       ctx.fillStyle = g.kind === 'frag' ? '#5d5136' : '#78807a';
       ctx.beginPath();
       ctx.ellipse(0, 0, 6, 4.6, 0, 0, TAU);

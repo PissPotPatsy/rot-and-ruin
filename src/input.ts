@@ -263,7 +263,7 @@ export class Input {
           this.presses1 |= PRESS.cycle;
         }
         const digit = parseInt(k, 10);
-        if (digit >= 1 && digit <= 6) this.presses1 |= PRESS.slot1 << (digit - 1);
+        if (digit >= 1 && digit <= 7) this.presses1 |= PRESS.slot1 << (digit - 1);
         // player two only exists in a two-player run, so these keys sit out solo
         if (this.partner) {
           if (k === '.') this.presses2 |= PRESS.dodge;

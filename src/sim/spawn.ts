@@ -1,5 +1,5 @@
 import { TAU, rngNext, rngRange } from '../core';
-import { ENEMIES, WAVE_MODIFIERS } from './config';
+import { ENEMIES, ENEMY_SPEED_CAP, WAVE_MODIFIERS } from './config';
 import type { EnemyKind, EnemyState, SimState } from './types';
 import { nextId } from './state';
 
@@ -25,7 +25,9 @@ export function spawnEnemy(st: SimState, kind: EnemyKind, x: number, y: number, 
     angle: rngNext(st) * TAU,
     r: def.r,
     hp, maxHp: hp,
-    speed: def.speed * spMul * rngRange(st, 0.94, 1.06),
+    // later waves make the dead faster, but no ordinary zombie ever cruises as
+    // fast as a running survivor: a lunge can still close the gap, a chase cannot
+    speed: Math.min(def.boss ? Infinity : ENEMY_SPEED_CAP, def.speed * spMul * rngRange(st, 0.94, 1.06)),
     dmg: def.dmg * (1 + (wave - 1) * 0.052) * mod.blast,
     ai: 1, aiT: 0,
     atkCd: rngRange(st, 0.1, 0.7),

@@ -976,6 +976,11 @@ function drawGunIcon(ctx: CanvasRenderingContext2D, id: WeaponId): void {
     ctx.fillRect(-18, -2, 36, 4);
     ctx.fillRect(-6, 2, 7, 7);
     ctx.fillRect(-3, -6, 6, 2);
+  } else if (id === 'molotov') {
+    ctx.fillRect(-5, -6, 10, 14);
+    ctx.fillRect(-2, -11, 4, 5);
+    ctx.fillStyle = '#e8903a';
+    ctx.fillRect(-3, -13, 6, 3);
   } else if (id === 'frag' || id === 'smoke') {
     ctx.fillRect(-8, -9, 16, 18);
     ctx.fillStyle = '#3a4338';
@@ -1035,7 +1040,7 @@ export function drawFloorWeapon(
 }
 
 function drawGunShadow(ctx: CanvasRenderingContext2D, id: WeaponId): void {
-  const len = id === 'rifle' ? 44 : id === 'shotgun' ? 40 : id === 'smg' ? 36 : id === 'frag' || id === 'smoke' ? 16 : 24;
+  const len = id === 'rifle' ? 44 : id === 'shotgun' ? 40 : id === 'smg' ? 36 : id === 'frag' || id === 'smoke' || id === 'molotov' ? 16 : 24;
   ctx.fillRect(-len / 2, -4, len, 8);
 }
 
@@ -2599,6 +2604,10 @@ const CLOUD_SPAN = 2.6;
 const cloudSprites = new WeakMap<object, HTMLCanvasElement>();
 
 export function drawCloud(ctx: CanvasRenderingContext2D, c: SimState['clouds'][number], atlasSmoke: HTMLCanvasElement, time: number): void {
+  if (c.kind === 'fire') {
+    drawFire(ctx, c, time);
+    return;
+  }
   const fade = Math.min(1, c.life / 0.8) * Math.min(1, (c.max - c.life) / 0.25);
   if (fade <= 0.002) return;
   let sprite = cloudSprites.get(c);
@@ -3443,6 +3452,61 @@ export function drawBarricade(ctx: CanvasRenderingContext2D, b: Barricade): void
       ctx.lineTo(cx + 3, 8);
     }
     ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** A molotov's pool: scorched ground, a low orange glow and licking flames
+    that die down over the last second and a half. */
+export function drawFire(ctx: CanvasRenderingContext2D, c: SimState['clouds'][number], time: number): void {
+  const age = c.max - c.life;
+  const grow = Math.min(1, age / 0.25);
+  const fade = Math.min(1, c.life / 1.5);
+  const k = grow * fade;
+  if (k <= 0.01) return;
+  const seed = Math.floor(c.seed * 9999);
+  const r = c.r * 0.82;
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  // scorch: the ground goes dark where the fuel spread
+  ctx.globalAlpha = 0.5 * grow;
+  ctx.fillStyle = '#120c08';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 1.02, r * 0.9, c.seed * 3, 0, TAU);
+  ctx.fill();
+  // heat glow
+  const glow = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.1);
+  glow.addColorStop(0, `rgba(255,150,60,${0.42 * k})`);
+  glow.addColorStop(0.6, `rgba(220,90,30,${0.22 * k})`);
+  glow.addColorStop(1, 'rgba(160,50,20,0)');
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.1, 0, TAU);
+  ctx.fill();
+  // tongues of flame, each flickering on its own beat
+  const tongues = 16;
+  for (let i = 0; i < tongues; i++) {
+    const a = hash2(seed, i, 1) * TAU;
+    const d = Math.sqrt(hash2(seed, i, 2)) * r * 0.85;
+    const beat = time * (5 + hash2(seed, i, 3) * 4) + i * 1.7;
+    const h = (7 + hash2(seed, i, 4) * 9) * (0.7 + 0.3 * Math.sin(beat)) * k;
+    if (h < 1) continue;
+    const x = Math.cos(a) * d;
+    const y = Math.sin(a) * d;
+    const w = h * 0.55;
+    // outer orange, inner yellow
+    ctx.fillStyle = `rgba(240,110,30,${0.75 * k})`;
+    ctx.beginPath();
+    ctx.moveTo(x - w, y + w * 0.4);
+    ctx.quadraticCurveTo(x - w * 0.6, y - h * 0.6, x + Math.sin(beat) * 2, y - h * 1.5);
+    ctx.quadraticCurveTo(x + w * 0.6, y - h * 0.6, x + w, y + w * 0.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = `rgba(255,214,110,${0.8 * k})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y - h * 0.2, w * 0.45, h * 0.45, 0, 0, TAU);
+    ctx.fill();
   }
   ctx.restore();
 }

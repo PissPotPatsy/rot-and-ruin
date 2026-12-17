@@ -86,7 +86,7 @@ export interface WeaponDef {
   shake: number;
   noise: number;
   auto: boolean;
-  thrown?: 'frag' | 'smoke';
+  thrown?: 'frag' | 'smoke' | 'molotov';
   melee?: boolean;
   range?: number;
   arc?: number;
@@ -137,10 +137,23 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     mag: 2, reserveMax: 12, box: 3, reload: 2.2, cd: 0.9,
     dmg: 0, pellets: 0, spread: 0, speed: 0, life: 0, pierce: 0,
     shake: 0, noise: 0, auto: false, thrown: 'smoke', color: '#a8b8ac'
+  },
+  molotov: {
+    id: 'molotov', name: 'MOLOTOV', short: 'MOLOTOV', key: '7',
+    mag: 1, reserveMax: 5, box: 1, reload: 1.1, cd: 0.9,
+    dmg: 0, pellets: 0, spread: 0, speed: 0, life: 0, pierce: 0,
+    shake: 0, noise: 0, auto: false, thrown: 'molotov', color: '#e8903a'
   }
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['pistol', 'smg', 'shotgun', 'rifle', 'frag', 'smoke'];
+/** A molotov's pool of fire: how wide, how long, and how hard it burns. The
+    dead take the full rate; a survivor standing in it takes a third. */
+export const FIRE_R = 112;
+export const FIRE_LIFE = 6.5;
+export const FIRE_DPS = 34;
+export const FIRE_PLAYER_SHARE = 1 / 3;
+
+export const WEAPON_ORDER: WeaponId[] = ['pistol', 'smg', 'shotgun', 'rifle', 'frag', 'smoke', 'molotov'];
 
 export interface EnemyDef {
   kind: EnemyKind;
@@ -167,59 +180,65 @@ export interface EnemyDef {
 /* Cash is tuned with the wall prices in state.ts. At base cash, 30 shambler
    kills buy the SMG, 30 more buy the shotgun, and 30 more buy the rifle.
    The boss pays one third of the rifle, so one boss cannot skip a tier. */
+/* 2026-12-17 speeds: every zombie 25% slower than before (dogs too), the ball
+   bag's skitters 50% slower. Before, dogs, skitters and babies matched or beat
+   a running survivor and stuck to them. The abomination boss is unchanged. */
+/** No ordinary zombie spawns faster than this: 90% of a survivor's run (206). */
+export const ENEMY_SPEED_CAP = 185;
+
 export const ENEMIES: Record<EnemyKind, EnemyDef> = {
   shambler: {
-    kind: 'shambler', name: 'SHAMBLER', r: 14, hp: 72, speed: 58, dmg: 8, xp: 11, cash: 5,
+    kind: 'shambler', name: 'SHAMBLER', r: 14, hp: 72, speed: 43.5, dmg: 8, xp: 11, cash: 5,
     kb: 1, behavior: 'melee', minWave: 1, weight: 70, weightPerWave: 0,
     palette: { body: '#5d7048', dark: '#333f26', skin: '#88986a', accent: '#b6c08a' }
   },
   runner: {
-    kind: 'runner', name: 'RUNNER', r: 11, hp: 44, speed: 132, dmg: 7, xp: 14, cash: 6,
+    kind: 'runner', name: 'RUNNER', r: 11, hp: 44, speed: 99, dmg: 7, xp: 14, cash: 6,
     kb: 1.2, behavior: 'lunger', minWave: 2, weight: 12, weightPerWave: 8,
     palette: { body: '#7d6042', dark: '#42301c', skin: '#a08a63', accent: '#d0a670' }
   },
   dog: {
-    kind: 'dog', name: 'ZOMBIE DOG', r: 12, hp: 26, speed: 238, dmg: 6, xp: 9, cash: 4,
+    kind: 'dog', name: 'ZOMBIE DOG', r: 12, hp: 26, speed: 178.5, dmg: 6, xp: 9, cash: 4,
     kb: 1.4, behavior: 'dog', minWave: 2, weight: 8, weightPerWave: 5,
     palette: { body: '#5a4a3a', dark: '#2a2119', skin: '#8b7355', accent: '#e0a05a' }
   },
   brute: {
-    kind: 'brute', name: 'BRUTE', r: 24, hp: 320, speed: 47, dmg: 26, xp: 42, cash: 19,
+    kind: 'brute', name: 'BRUTE', r: 24, hp: 320, speed: 35.25, dmg: 26, xp: 42, cash: 19,
     kb: 0.35, behavior: 'slam', minWave: 3, weight: 4, weightPerWave: 6,
     palette: { body: '#6f4142', dark: '#3a2021', skin: '#8d5f5a', accent: '#c47a6a' }
   },
   spitter: {
-    kind: 'spitter', name: 'SPITTER', r: 15, hp: 92, speed: 54, dmg: 9, xp: 26, cash: 10,
+    kind: 'spitter', name: 'SPITTER', r: 15, hp: 92, speed: 40.5, dmg: 9, xp: 26, cash: 10,
     kb: 0.9, behavior: 'spit', minWave: 4, weight: 6, weightPerWave: 7,
     palette: { body: '#4e6b4a', dark: '#26382a', skin: '#7f9a6a', accent: '#b8e05a' }
   },
   screamer: {
-    kind: 'screamer', name: 'SCREAMER', r: 13, hp: 86, speed: 62, dmg: 8, xp: 28, cash: 8,
+    kind: 'screamer', name: 'SCREAMER', r: 13, hp: 86, speed: 46.5, dmg: 8, xp: 28, cash: 8,
     kb: 1, behavior: 'scream', minWave: 5, weight: 3, weightPerWave: 4.5,
     palette: { body: '#6a5568', dark: '#352a35', skin: '#9a8199', accent: '#e4a6d8' }
   },
   bloater: {
-    kind: 'bloater', name: 'BLOATER', r: 21, hp: 240, speed: 38, dmg: 14, xp: 36, cash: 13,
+    kind: 'bloater', name: 'BLOATER', r: 21, hp: 240, speed: 28.5, dmg: 14, xp: 36, cash: 13,
     kb: 0.6, behavior: 'boom', minWave: 6, weight: 3, weightPerWave: 4,
     palette: { body: '#6b7040', dark: '#3a3d1e', skin: '#94a05a', accent: '#c8e060' }
   },
   stalker: {
-    kind: 'stalker', name: 'STALKER', r: 12, hp: 82, speed: 152, dmg: 17, xp: 32, cash: 14,
+    kind: 'stalker', name: 'STALKER', r: 12, hp: 82, speed: 114, dmg: 17, xp: 32, cash: 14,
     kb: 1.1, behavior: 'stalk', minWave: 6, weight: 6, weightPerWave: 5,
     palette: { body: '#3f4a52', dark: '#1e252b', skin: '#6d7c86', accent: '#9fd8e8' }
   },
   ballbag: {
-    kind: 'ballbag', name: 'BALL BAG BEHEMOTH', r: 34, hp: 620, speed: 34, dmg: 22, xp: 90, cash: 38,
+    kind: 'ballbag', name: 'BALL BAG BEHEMOTH', r: 34, hp: 620, speed: 25.5, dmg: 22, xp: 90, cash: 38,
     kb: 0.18, behavior: 'ballbag', minWave: 4, weight: 1.4, weightPerWave: 1.4,
     palette: { body: '#6f5b3f', dark: '#33281b', skin: '#a4875f', accent: '#e0b06a' }
   },
   skitter: {
-    kind: 'skitter', name: 'SKITTER', r: 6, hp: 18, speed: 205, dmg: 5, xp: 3, cash: 1,
+    kind: 'skitter', name: 'SKITTER', r: 6, hp: 18, speed: 102.5, dmg: 5, xp: 3, cash: 1,
     kb: 1.5, behavior: 'skitter', minWave: 1, weight: 0, weightPerWave: 0, spawnable: false,
     palette: { body: '#6b3f36', dark: '#301815', skin: '#a65a4a', accent: '#f0a46a' }
   },
   baby: {
-    kind: 'baby', name: 'ZOMBIE BABY', r: 7, hp: 24, speed: 212, dmg: 9, xp: 7, cash: 3,
+    kind: 'baby', name: 'ZOMBIE BABY', r: 7, hp: 24, speed: 159, dmg: 9, xp: 7, cash: 3,
     kb: 1.5, behavior: 'baby', minWave: 99, weight: 0, weightPerWave: 0, spawnable: false,
     palette: { body: '#d8cdc0', dark: '#7d6f68', skin: '#b59a86', accent: '#ff8a9a' }
   },

@@ -5,10 +5,11 @@ import {
 import {
   CRIT_BASE, CRIT_MUL, DODGE_COOLDOWN, DODGE_COST, DODGE_IFRAMES, DODGE_SPEED,
   BALLBAG_BURST, DODGE_TIME, ENEMIES, FLARE_LIFE, FLARE_MAX, FLARE_SPEED, LURE_LIFE, LURE_MAX, PERKS, PLAYER_R, SPRINT_MUL,
-  STAMINA_DRAIN, STAMINA_REGEN, STAMINA_WAIT, VICTIM_TURN_DELAY, WEAPONS, WEAPON_ORDER, WORLD_H, WORLD_W, xpFor
+  STAMINA_DRAIN, STAMINA_REGEN, STAMINA_WAIT, VICTIM_TURN_DELAY, WEAPONS, WEAPON_ORDER, WORLD_H, WORLD_W, xpFor,
+  FIRE_DPS, FIRE_LIFE, FIRE_PLAYER_SHARE, FIRE_R
 } from './config';
 import type {
-  Crate, EnemyState, ExplodeSource, GrenadeKind, ImpactMaterial, PickupKind, PlayerInput, PlayerState, SimState, WeaponId, WeaponWall, World
+  FloorWeapon, WeaponSlot, Crate, EnemyState, ExplodeSource, GrenadeKind, ImpactMaterial, PickupKind, PlayerInput, PlayerState, SimState, WeaponId, WeaponWall, World
 } from './types';
 import { addEvent, getWorld, nextId } from './state';
 import { blocked, buildingAt, resolveCircle, roomAt, type RoomAt } from './world';
@@ -101,7 +102,7 @@ export function startReload(st: SimState, p: PlayerState): void {
   if (slot.mag >= cap || slot.reserve <= 0) return;
   p.reloadTotal = def.reload * derived(p).reload;
   p.reloading = p.reloadTotal;
-  addEvent(st, { t: 'reload', player: p.slot });
+  addEvent(st, { t: 'reload', player: p.slot, weapon: slot.id, secs: p.reloadTotal });
 }
 
 function finishReload(p: PlayerState): void {
@@ -122,7 +123,9 @@ export function meleeSwing(st: SimState, p: PlayerState): void {
   p.meleeT = 0.22;
   p.stamina = Math.max(0, p.stamina - (def.stamina || 8));
   p.staminaWait = STAMINA_WAIT;
-  addEvent(st, { t: 'melee', x: p.x, y: p.y, a: p.angle });
+  addEvent(st, p.nailBat
+    ? { t: 'melee', x: p.x, y: p.y, a: p.angle, heavy: true }
+    : { t: 'melee', x: p.x, y: p.y, a: p.angle });
   const d = derived(p);
   // a crafted nail bat: a longer, heavier swing
   const range = (def.range || 52) + (p.nailBat ? 18 : 0);
@@ -454,7 +457,11 @@ export function stepPlayer(st: SimState, world: World, p: PlayerState, input: Pl
   if (pr & PRESS.melee) meleeSwing(st, p);
   if (pr & PRESS.medkit) {
     const wall = nearestWall(st, p);
-    if (!wall || !buyWallWeapon(st, p, wall)) {
+    const swap = floorSwapUnder(st, p);
+    if (swap) {
+      swap.taken = true;
+      giveWeapon(st, p, swap.weapon, swap.x, swap.y, swap.mag !== undefined ? { mag: swap.mag, reserve: swap.reserve } : undefined);
+    } else if (!wall || !buyWallWeapon(st, p, wall)) {
       if (p.medkits > 0 && p.hp < p.maxHp) {
         p.medkits--;
         healPlayer(st, p, 45);
@@ -468,7 +475,7 @@ export function stepPlayer(st: SimState, world: World, p: PlayerState, input: Pl
   if (pr & PRESS.flare) throwFlare(st, p);
   if (pr & PRESS.lure) throwLure(st, p);
   if (pr & PRESS.cycle && p.arsenal.length > 1) switchTo(st, p, (p.cur + 1) % p.arsenal.length);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 7; i++) {
     if (pr & (PRESS.slot1 << i)) {
       const id = WEAPON_ORDER[i];
       if (id) switchToId(st, p, id);
@@ -852,9 +859,25 @@ export function updateGrenades(st: SimState, world: World, dt: number): void {
       g.y -= g.vy * dt;
       g.vx *= -0.32;
       g.vy *= -0.32;
+      // a bottle breaks on the first thing it hits
+      if (g.kind === 'molotov') g.fuse = 0;
+    }
+    // ...or on the first zombie it reaches
+    if (g.kind === 'molotov' && g.fuse > 0) {
+      for (const e of st.enemies) {
+        if (e.hp > 0 && Math.abs(e.x - g.x) < e.r + 6 && Math.abs(e.y - g.y) < e.r + 6 && dist(e.x, e.y, g.x, g.y) < e.r + 6) {
+          g.fuse = 0;
+          break;
+        }
+      }
     }
     if (g.fuse <= 0) {
-      if (g.kind === 'frag') {
+      if (g.kind === 'molotov') {
+        addCloud(st, 'fire', g.x, g.y, FIRE_R + rngRange(st, -8, 10), FIRE_LIFE);
+        addEvent(st, { t: 'explode', x: g.x, y: g.y, r: FIRE_R, kind: 'molotov' });
+        // breaking glass and a whoomp of flame carry a fair way
+        alertNoise(st, g.x, g.y, 700);
+      } else if (g.kind === 'frag') {
         const p = st.players[g.owner];
         const mult = p ? derived(p).blast : 1;
         explode(st, g.x, g.y, 178 * mult, 132 * mult, 'frag', g.owner, true);
@@ -889,10 +912,10 @@ export function updateFlares(st: SimState, world: World, dt: number): void {
   }
 }
 
-export function addCloud(st: SimState, kind: 'smoke' | 'toxic', x: number, y: number, r: number, life: number): void {
+export function addCloud(st: SimState, kind: 'smoke' | 'toxic' | 'fire', x: number, y: number, r: number, life: number): void {
   st.clouds.push({
     id: nextId(st), kind, x, y, r, life, max: life,
-    dps: kind === 'toxic' ? 13 : 0, seed: rngNext(st), sizzleT: 0
+    dps: kind === 'toxic' ? 13 : kind === 'fire' ? FIRE_DPS : 0, seed: rngNext(st), sizzleT: 0
   });
   if (st.clouds.length > 24) st.clouds.shift();
 }
@@ -905,13 +928,14 @@ export function updateClouds(st: SimState, dt: number): void {
       st.clouds.splice(i, 1);
       continue;
     }
-    if (c.kind !== 'toxic') continue;
+    if (c.kind === 'smoke') continue;
+    const fire = c.kind === 'fire';
     let burning = false;
     for (const p of st.players) {
       if (!p.alive) continue;
       if (dist(p.x, p.y, c.x, c.y) < c.r * 0.8) {
         burning = true;
-        p.hp = Math.max(0, p.hp - c.dps * dt);
+        p.hp = Math.max(0, p.hp - c.dps * (fire ? FIRE_PLAYER_SHARE : 1) * dt);
         p.hitFlash = Math.max(p.hitFlash, 0.35);
         if (p.hp <= 0) {
           // damagePlayer ignores hits during i-frames, so clear them first
@@ -925,12 +949,12 @@ export function updateClouds(st: SimState, dt: number): void {
       const e = st.enemies[j];
       if (dist(e.x, e.y, c.x, c.y) < c.r * 0.8) {
         burning = true;
-        e.hp -= c.dps * 0.5 * dt;
+        e.hp -= c.dps * (fire ? 1 : 0.5) * dt;
         if (e.hp <= 0) killEnemy(st, e, 0);
       }
     }
     c.sizzleT = Math.max(0, (c.sizzleT ?? 0) - dt);
-    if (burning && c.sizzleT <= 0) {
+    if (burning && c.sizzleT <= 0 && !fire) {
       c.sizzleT = 0.45;
       addEvent(st, { t: 'acid', x: c.x, y: c.y, impact: 'cloud' });
     }
@@ -1069,17 +1093,71 @@ export function addAmmo(p: PlayerState, multiplier = 1): boolean {
   return gained;
 }
 
-export function giveWeapon(st: SimState, p: PlayerState, id: WeaponId, x: number, y: number): void {
+/** A survivor carries a melee weapon, this many guns, and their throwables. */
+export const GUN_SLOTS = 2;
+
+export function isGun(id: WeaponId): boolean {
+  const def = WEAPONS[id];
+  return !def.melee && !def.thrown;
+}
+
+/** The gun a new one would replace, or null when it fits (a free slot, or one
+    already carried, which only adds ammo). The gun in hand goes; holding the
+    knife or a throwable, the first gun goes. */
+export function swapTarget(p: PlayerState, id: WeaponId): WeaponSlot | null {
+  if (!isGun(id) || hasWeapon(p, id)) return null;
+  const guns = p.arsenal.filter((w) => isGun(w.id));
+  if (guns.length < GUN_SLOTS) return null;
+  const held = p.arsenal[p.cur];
+  return held && isGun(held.id) ? held : guns[0];
+}
+
+export function giveWeapon(
+  st: SimState, p: PlayerState, id: WeaponId, x: number, y: number, rounds?: { mag?: number; reserve?: number }
+): void {
   const def = WEAPONS[id];
   const owned = p.arsenal.find((w) => w.id === id);
   if (owned) {
-    owned.reserve = Math.min(def.reserveMax, owned.reserve + def.box * 2);
+    owned.reserve = Math.min(def.reserveMax, owned.reserve + (rounds ? (rounds.mag ?? 0) + (rounds.reserve ?? 0) : def.box * 2));
     addEvent(st, { t: 'pickup', x, y, kind: 'ammo' });
     return;
   }
-  p.arsenal.push({ id, mag: magSize(p, id), reserve: def.box * 2 });
+  const out = swapTarget(p, id);
+  if (out) {
+    // the old gun goes down at your feet with what is left in it
+    p.arsenal.splice(p.arsenal.indexOf(out), 1);
+    p.cur = Math.min(p.cur, p.arsenal.length - 1);
+    p.reloading = 0;
+    p.reloadTotal = 0;
+    (st.floorWeapons ??= []).push({
+      id: nextId(st), x: p.x, y: p.y + 10, angle: p.angle + 0.6, weapon: out.id, taken: false,
+      mag: out.mag, reserve: out.reserve
+    });
+  }
+  p.arsenal.push({
+    id,
+    mag: rounds?.mag ?? magSize(p, id),
+    reserve: Math.min(def.reserveMax, rounds?.reserve ?? def.box * 2)
+  });
+  // keep the order knife, guns, throwables so the switch button cycles sensibly
+  p.arsenal.sort((a, b) => slotRank(a.id) - slotRank(b.id));
+  p.cur = -1;
   switchToId(st, p, id);
   addEvent(st, { t: 'pickup', x, y, kind: 'weapon' });
+}
+
+function slotRank(id: WeaponId): number {
+  const def = WEAPONS[id];
+  return def.melee ? 0 : def.thrown ? 2 : 1;
+}
+
+/** A gun on the floor under the player that needs the use button to swap. */
+export function floorSwapUnder(st: SimState, p: PlayerState): FloorWeapon | null {
+  for (const f of st.floorWeapons ?? []) {
+    if (f.taken || dist(p.x, p.y, f.x, f.y) > 30) continue;
+    if (swapTarget(p, f.weapon)) return f;
+  }
+  return null;
 }
 
 export function hasWeapon(p: PlayerState, id: WeaponId): boolean {
@@ -1159,8 +1237,10 @@ export function updatePickups(st: SimState, dt: number): void {
     // a gun on the floor is yours when you step on it
     for (const f of st.floorWeapons ?? []) {
       if (f.taken || dist(p.x, p.y, f.x, f.y) > 30) continue;
+      // both gun slots full: it waits for the use button (floorSwapUnder)
+      if (swapTarget(p, f.weapon)) continue;
       f.taken = true;
-      giveWeapon(st, p, f.weapon, f.x, f.y);
+      giveWeapon(st, p, f.weapon, f.x, f.y, f.mag !== undefined ? { mag: f.mag, reserve: f.reserve } : undefined);
     }
   }
   for (let i = st.pickups.length - 1; i >= 0; i--) {

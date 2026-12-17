@@ -2,13 +2,14 @@ import { clamp } from './core';
 import { cueForEvent, DIRECT_CUES, ENEMY_STATE_CUES, type SoundBus } from './audioCoverage';
 import type { EnemyAIState } from './sim/lifecycle';
 import type { EnemyKind, ImpactMaterial, PickupKind, RoomZone, SimEvent, SlamKind, StepSurface, WeaponId } from './sim/types';
+import { WEAPONS } from './sim/config';
 
 /* ============================================================
    audio — synthesized at runtime. No samples, no downloads.
    Layered shots, spatialised groans, a low bed of dread.
    ============================================================ */
 
-type GunId = Exclude<WeaponId, 'frag' | 'smoke' | 'knife'>;
+type GunId = Exclude<WeaponId, 'frag' | 'smoke' | 'molotov' | 'knife'>;
 
 /** The real gain of each declared bus, shared by the runtime and the audit. */
 export const BUS_GAIN: Record<SoundBus, number> = {
@@ -759,10 +760,60 @@ export class AudioBus {
     this.tone(760, 0.04, 0.07, 'square', 420);
   }
 
-  reload(gain = 1): void {
-    this.noise(0.05, 900, 0.1, 'bandpass', 0, 2);
-    this.later(() => this.withGain(gain, () => this.noise(0.06, 1400, 0.09, 'bandpass', 0, 2)), 150);
-    this.later(() => this.withGain(gain, () => this.tone(320, 0.05, 0.08, 'square', 220)), 320);
+  /** Each weapon reloads the way it is built, timed inside its reload. */
+  reload(gain = 1, weapon?: WeaponId, secs?: number): void {
+    // a faster reload (a perk) plays the same steps closer together
+    const k = weapon && secs && WEAPONS[weapon].reload > 0 ? Math.min(1, secs / WEAPONS[weapon].reload) : 1;
+    const at = (ms: number, f: () => void): void => this.later(() => this.withGain(gain, f), ms * k);
+    const magOut = (): void => this.noise(0.05, 900, 0.1, 'bandpass', 0, 2);
+    const magIn = (): void => {
+      this.noise(0.06, 1400, 0.09, 'bandpass', 0, 2);
+      this.tone(260, 0.03, 0.05, 'square', 200);
+    };
+    switch (weapon) {
+      case 'frag':
+      case 'smoke':
+      case 'molotov':
+        // the next one comes out of a bag: cloth, no metal
+        this.noise(0.12, 700, 0.05, 'bandpass', 0, 1.4);
+        at(260, () => this.noise(0.08, 1100, 0.04, 'bandpass', 0, 1.6));
+        return;
+      case 'shotgun':
+        // shells pushed in one by one, then the pump racks
+        for (let i = 0; i < 4; i++) {
+          at(180 + i * 330, () => {
+            this.noise(0.04, 1700, 0.09, 'bandpass', 0, 2.4);
+            this.tone(210, 0.03, 0.05, 'square', 170);
+          });
+        }
+        at(1700, () => this.noise(0.07, 800, 0.13, 'bandpass', 0, 2.2));
+        at(1820, () => this.noise(0.06, 1300, 0.12, 'bandpass', 0, 2.2));
+        return;
+      case 'rifle':
+        // bolt back, magazine swap, bolt home
+        this.noise(0.05, 2000, 0.09, 'bandpass', 0, 2.6);
+        at(380, magOut);
+        at(950, magIn);
+        at(1550, () => {
+          this.noise(0.06, 2300, 0.11, 'bandpass', 0, 2.6);
+          this.tone(380, 0.04, 0.07, 'square', 260);
+        });
+        return;
+      case 'smg':
+        // magazine swap, then the charging handle snaps forward
+        magOut();
+        at(520, magIn);
+        at(1050, () => {
+          this.noise(0.04, 2600, 0.1, 'highpass', 0, 2);
+          this.tone(460, 0.03, 0.06, 'square', 300);
+        });
+        return;
+      default:
+        // pistol: magazine out, in, slide released
+        magOut();
+        at(380, magIn);
+        at(720, () => this.tone(320, 0.05, 0.08, 'square', 220));
+    }
   }
 
   hit(crit = false): void {
@@ -828,12 +879,32 @@ export class AudioBus {
     this.noise(0.5, 2600, 0.14, 'highpass', pan);
   }
 
+  /** A bottle breaks, then the fuel catches with a soft whoomp and crackles. */
+  molotov(pan = 0): void {
+    // glass: a bright, short shatter with a few ringing shards
+    this.noise(0.09, 5200, 0.16, 'highpass', pan);
+    this.tone(2900, 0.05, 0.03, 'sine', 2100, pan);
+    this.tone(3700, 0.04, 0.02, 'sine', 3100, pan * 1.2);
+    // the fuel lights a beat later: low and breathy, then a crackle
+    this.later(() => {
+      this.noise(0.42, 520, 0.2, 'lowpass', pan);
+      this.tone(78, 0.36, 0.12, 'sine', 46, pan);
+    }, 70);
+    this.later(() => this.noise(0.5, 1900, 0.05, 'bandpass', pan, 1.4), 260);
+  }
+
   flare(pan = 0): void {
     this.noise(0.34, 1800, 0.12, 'highpass', pan);
     this.tone(220, 0.24, 0.05, 'sawtooth', 70, pan);
   }
 
-  melee(pan = 0): void {
+  melee(pan = 0, heavy = false): void {
+    if (heavy) {
+      // a nail bat: a slower, lower whoosh with more air in it
+      this.noise(0.16, 900, 0.2, 'bandpass', pan, 1.2);
+      this.tone(170, 0.1, 0.06, 'triangle', 110, pan);
+      return;
+    }
     this.noise(0.09, 2200, 0.16, 'bandpass', pan, 1.6);
     this.tone(420, 0.06, 0.04, 'triangle', 260, pan);
   }
@@ -1049,8 +1120,8 @@ export class AudioBus {
   }
 
   /** A thrown grenade: cloth and pin, not a gunshot. */
-  throwGrenade(pan = 0, kind?: 'frag' | 'smoke'): void {
-    this.noise(0.16, kind === 'smoke' ? 900 : 1300, 0.08, 'bandpass', pan, 2);
+  throwGrenade(pan = 0, kind?: 'frag' | 'smoke' | 'molotov'): void {
+    this.noise(0.16, kind === 'smoke' ? 900 : kind === 'molotov' ? 1100 : 1300, 0.08, 'bandpass', pan, 2);
     this.tone(320, 0.12, 0.04, 'triangle', 180, pan);
   }
 
@@ -1148,12 +1219,12 @@ export class AudioBus {
     try {
       switch (cue.method) {
         case 'shot':
-          if (e.t === 'shot' && e.weapon !== 'frag' && e.weapon !== 'smoke' && e.weapon !== 'knife') {
+          if (e.t === 'shot' && e.weapon !== 'frag' && e.weapon !== 'smoke' && e.weapon !== 'molotov' && e.weapon !== 'knife') {
             this.shot(e.weapon, pan, gain);
           }
           break;
         case 'throwGrenade':
-          if (e.t === 'shot' && (e.weapon === 'frag' || e.weapon === 'smoke')) {
+          if (e.t === 'shot' && (e.weapon === 'frag' || e.weapon === 'smoke' || e.weapon === 'molotov')) {
             this.throwGrenade(pan, e.weapon);
           }
           break;
@@ -1161,7 +1232,7 @@ export class AudioBus {
         case 'turn': if (e.t === 'turn') this.turn(pan); break;
         case 'switchWeapon': if (e.t === 'switch') this.switchWeapon(pan); break;
         case 'dry': this.dry(); break;
-        case 'reload': if (e.t === 'reload') this.reload(gain); break;
+        case 'reload': if (e.t === 'reload') this.reload(gain, e.weapon, e.secs); break;
         case 'reloaded': this.reloaded(); break;
         case 'hit': if (e.t === 'hit') this.hit(e.crit); break;
         case 'impact': if (e.t === 'hit' && e.target) this.impact(e.target, pan); break;
@@ -1174,12 +1245,13 @@ export class AudioBus {
         case 'bloaterBurst': if (e.t === 'explode') this.bloaterBurst(pan); break;
         case 'barrelBoom': if (e.t === 'explode') this.barrelBoom(pan); break;
         case 'smoke': if (e.t === 'explode') this.smoke(pan); break;
+        case 'molotov': if (e.t === 'explode') this.molotov(pan); break;
         case 'flare': this.flare(pan); break;
         case 'hurt': if (e.t === 'hurt') this.hurt(e.source); break;
         case 'heal': this.heal(gain); break;
         case 'buy': this.buy(gain); break;
         case 'pickup': if (e.t === 'pickup') this.pickup(e.kind); break;
-        case 'melee': this.melee(pan); break;
+        case 'melee': this.melee(pan, e.t === 'melee' && !!e.heavy); break;
         case 'dodge': this.dodge(pan); break;
         case 'wave': this.wave(); break;
         case 'levelReady': this.levelReady(); break;
