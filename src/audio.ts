@@ -3,11 +3,40 @@ import { cueForEvent, DIRECT_CUES, ENEMY_STATE_CUES, type SoundBus } from './aud
 import type { EnemyAIState } from './sim/lifecycle';
 import type { EnemyKind, ImpactMaterial, PickupKind, RoomZone, SimEvent, SlamKind, StepSurface, WeaponId } from './sim/types';
 import { WEAPONS } from './sim/config';
+import { CLIP_URLS, type ClipName } from './sfx';
 
 /* ============================================================
-   audio — synthesized at runtime. No samples, no downloads.
-   Layered shots, spatialised groans, a low bed of dread.
+   audio — recorded clips for guns, reloads, the dead, dogs, feet,
+   cloth, glass and doors (CC0, inlined in the build), layered with
+   synthesized hits, groans and a low bed of dread. Every recorded
+   cue falls back to its synthesized version until the clips decode.
    ============================================================ */
+
+/** One decoded take and the silence an MP3 encoder left in front of it. */
+interface Clip {
+  readonly buf: AudioBuffer;
+  readonly lead: number;
+}
+
+/** Options for one recorded voice. */
+interface ClipOpts {
+  rate?: number;
+  /** ± fraction of random rate change, so repeats are not identical */
+  jitter?: number;
+  bus?: SoundBus;
+  /** low-pass in Hz (carpet, distance, a wall) */
+  lp?: number;
+  /** a new voice with the same key fades the last one out (automatic fire) */
+  choke?: string;
+  /** stop the clip after this many seconds, with a short fade */
+  maxDur?: number;
+  priority?: number;
+}
+
+/** Playback rate of the recorded groan for each kind: big things lower. */
+function groanRate(state: number): number {
+  return clamp(Math.pow(state, 0.6), 0.55, 1.6);
+}
 
 type GunId = Exclude<WeaponId, 'frag' | 'smoke' | 'molotov' | 'knife'>;
 
@@ -96,6 +125,16 @@ const SHOTS: Record<GunId, { dur: number; lp: number; gain: number; thump: numbe
   rifle: { dur: 0.1, lp: 2300, gain: 0.28, thump: 185, thGain: 0.20, crack: 0.9 }
 };
 
+/* Level of each recorded cue, set against the synthesized mix it replaces.
+   Measured in Chrome against the synthesized cue (loudest 50 ms): guns sit
+   about 1.25x above their old synth, everything else within about 1.3x, so
+   the critical-cue margins over the bed still hold. */
+export const CLIP_GAIN = {
+  pistol: 0.72, smg: 0.3, shotgun: 1, rifle: 0.58,
+  pump: 0.06, reload: 0.08, groan: 0.1, dogGrowl: 0.13, dogBark: 0.13,
+  step: 0.06, cloth: 0.1, toss: 0.1, glass: 0.12, door: 0.1
+} as const;
+
 export class AudioBus {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -152,6 +191,11 @@ export class AudioBus {
   private feedLfoGain: GainNode | null = null;
   private feedOn = false;
   private feedKind?: EnemyKind;
+  /** decoded recordings by name; empty until the first tap has decoded them */
+  private readonly clips = new Map<ClipName, Clip[]>();
+  private clipsLoading = false;
+  /** the last voice for each choke key, so a burst keeps only one tail */
+  private readonly chokes = new Map<string, { src: AudioBufferSourceNode; g: GainNode }>();
 
   /** True while the wet rending loop is running. The frame harness reads it
       to prove the loop stops when the corpse is consumed. */
@@ -223,9 +267,11 @@ export class AudioBus {
       } catch {
         this.ctx = null;
       }
+      this.loadClips();
     }
     if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      // a refused resume (no gesture yet) is retried on the next tap
+      this.ctx.resume().catch(() => { /* still suspended */ });
     }
   }
 
@@ -484,6 +530,102 @@ export class AudioBus {
     else src.onended = release;
   }
 
+  /** True once at least one take of this clip has decoded. */
+  hasClip(name: ClipName): boolean {
+    return (this.clips.get(name)?.length ?? 0) > 0;
+  }
+
+  /** Decode every recording once. A browser that cannot decode keeps the
+      synthesized sounds; nothing waits on this. */
+  private loadClips(): void {
+    const c = this.ctx;
+    if (!c || this.clipsLoading || typeof c.decodeAudioData !== 'function' || typeof fetch !== 'function') return;
+    this.clipsLoading = true;
+    for (const name of Object.keys(CLIP_URLS) as ClipName[]) {
+      for (const url of CLIP_URLS[name]) {
+        fetch(url)
+          .then((r) => r.arrayBuffer())
+          .then((data) => new Promise<AudioBuffer>((resolve, reject) => {
+            // the callback form also works on older Safari
+            const p = c.decodeAudioData(data, resolve, reject) as Promise<AudioBuffer> | undefined;
+            p?.catch?.(reject);
+          }))
+          .then((buf) => this.addClip(name, buf))
+          .catch(() => { /* this take stays synthesized */ });
+      }
+    }
+  }
+
+  /** Register a decoded take. Public so the audit can hand in test buffers. */
+  addClip(name: ClipName, buf: AudioBuffer): void {
+    // An MP3 decoder may leave the encoder's padding in front: skip to the
+    // first real sound so a shot is not late.
+    const d = buf.getChannelData(0);
+    let i = 0;
+    while (i < d.length && Math.abs(d[i]) < 0.01) i++;
+    const lead = i >= d.length ? 0 : Math.max(0, i - Math.floor(buf.sampleRate * 0.002)) / buf.sampleRate;
+    const list = this.clips.get(name) ?? [];
+    list.push({ buf, lead });
+    this.clips.set(name, list);
+  }
+
+  /** Play one recorded take. Returns false when the clip is not ready, so the
+      caller plays its synthesized version instead. */
+  private clip(name: ClipName, pan = 0, gain = 1, o: ClipOpts = {}): boolean {
+    const c = this.ctx;
+    const list = this.clips.get(name);
+    if (!c || !list || !list.length) return false;
+    const target = this.busNode(o.bus ?? this.eventBus);
+    if (!target) return false;
+    const take = list[Math.floor(Math.random() * list.length) % list.length];
+    const rate = Math.max(0.25, (o.rate ?? 1) * (1 + (o.jitter ?? 0) * (Math.random() * 2 - 1)));
+    const full = (take.buf.duration - take.lead) / rate;
+    const dur = o.maxDur ? Math.min(full, o.maxDur) : full;
+    // A capped voice is dropped, the same as a synthesized one: the cue is
+    // still handled, so the caller must not stack the fallback on top.
+    if (!this.beginVoice(dur, o.priority ?? this.voicePriority)) return true;
+    const t = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = take.buf;
+    src.playbackRate.value = rate;
+    const g = c.createGain();
+    const level = Math.max(0.0001, gain * this.eventGain);
+    g.gain.setValueAtTime(level, t);
+    if (o.maxDur && o.maxDur < full) {
+      g.gain.setTargetAtTime(0.0001, t + Math.max(0, o.maxDur - 0.08), 0.03);
+    }
+    let head: AudioNode = g;
+    src.connect(g);
+    if (o.lp) {
+      const f = c.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = o.lp;
+      g.connect(f);
+      head = f;
+    }
+    const p = c.createStereoPanner();
+    p.pan.value = clamp(pan, -1, 1);
+    head.connect(p);
+    p.connect(target);
+    if (o.choke) {
+      const prev = this.chokes.get(o.choke);
+      if (prev) {
+        // the last report keeps its crack, loses its tail under the new one
+        try { prev.g.gain.cancelScheduledValues(t); } catch { /* fake or gone */ }
+        prev.g.gain.setTargetAtTime(0.0001, t, 0.015);
+        try { prev.src.stop(t + 0.08); } catch { /* already stopped */ }
+      }
+      const key = o.choke;
+      this.chokes.set(key, { src, g });
+      src.onended = (): void => {
+        if (this.chokes.get(key)?.src === src) this.chokes.delete(key);
+      };
+    }
+    src.start(t, take.lead);
+    src.stop(t + dur + 0.03);
+    return true;
+  }
+
   private noise(
     dur: number, freq: number, gain: number, type: BiquadFilterType = 'lowpass',
     pan = 0, q = 1, bus: SoundBus = this.eventBus
@@ -540,19 +682,25 @@ export class AudioBus {
     o.stop(t + dur + 0.03);
   }
 
-  shot(id: GunId, pan = 0, gain = 1): void {
+  /** A gunshot. `shooter` keys the choke: in a burst each new report cuts the
+      last one's tail, so automatic fire stays a rattle, not a wash. */
+  shot(id: GunId, pan = 0, gain = 1, shooter = 'p0'): void {
     const s = SHOTS[id];
     this.unlock();
-    this.noise(s.dur, s.lp, s.gain, 'lowpass', pan);
-    this.tone(s.thump, s.dur * 1.5, s.thGain, 'triangle', s.thump * 0.4, pan);
-    this.noise(s.dur * 0.4, 4200, s.gain * s.crack * 0.5, 'highpass', pan);
+    const recorded = this.clip(id, pan, CLIP_GAIN[id], { jitter: 0.03, choke: `gun:${shooter}` });
+    if (!recorded) {
+      this.noise(s.dur, s.lp, s.gain, 'lowpass', pan);
+      this.tone(s.thump, s.dur * 1.5, s.thGain, 'triangle', s.thump * 0.4, pan);
+      this.noise(s.dur * 0.4, 4200, s.gain * s.crack * 0.5, 'highpass', pan);
+    }
     if (!this.ctx) return;
     if (id === 'shotgun') {
       // the pump cycles after the report, then the empty hull hits the street
       this.later(() => this.withGain(gain, () => {
+        if (this.clip('pump', pan, CLIP_GAIN.pump, { jitter: 0.04 })) return;
         this.noise(0.05, 900, 0.11, 'bandpass', pan, 2.4);
         this.tone(140, 0.05, 0.06, 'square', 90, pan);
-      }), 190);
+      }), recorded ? 300 : 190);
     } else {
       // a spent case ticks away from the shooter
       this.later(() => this.withGain(gain, () => {
@@ -560,7 +708,7 @@ export class AudioBus {
         this.tone(2400, 0.012, 0.008, 'sine', 1600, pan * 1.4);
       }), 70 + Math.random() * 80);
     }
-    if (id === 'rifle') {
+    if (id === 'rifle' && !recorded) {
       // a short tail off the far side of the street
       this.later(() => this.withGain(gain, () => this.noise(0.28, 720, 0.05, 'lowpass', pan * 1.3)), 120);
     }
@@ -576,6 +724,11 @@ export class AudioBus {
     const wood = s === 'wood';
     const tile = s === 'tile';
     const asphalt = s === 'asphalt';
+    // the recorded boot, darker on carpet, brighter on tile
+    const rate = soft ? 0.86 : wood ? 0.94 : tile ? 1.12 : asphalt ? 0.98 : 1.04;
+    if (this.clip('step', pan, CLIP_GAIN.step * loud * (soft ? 0.55 : 1), {
+      bus: this.directBus, rate, jitter: 0.06, lp: soft ? 900 : asphalt ? 5200 : undefined
+    })) return;
     const freq = soft ? 120 : wood ? 180 : tile ? 520 : asphalt ? 240 : 300;
     const gain = soft ? 0.045 : wood ? 0.075 : tile ? 0.08 : asphalt ? 0.075 : 0.07;
     this.noise(soft ? 0.045 : 0.06, freq, gain * loud, 'lowpass', pan, 0.8, this.directBus);
@@ -594,6 +747,7 @@ export class AudioBus {
     if (!this.ctx) return;
     const bus = this.directBus;
     this.doorFilter?.frequency.setTargetAtTime(indoors ? 3800 : 18000, this.ctx.currentTime, 0.02);
+    if (this.clip('door', pan, CLIP_GAIN.door, { bus, jitter: 0.04 })) return;
     this.noise(0.22, 300, 0.15, 'lowpass', pan, 0.8, bus);
     this.tone(190, 0.34, 0.07, 'sawtooth', 84, pan, bus);
     this.later(() => this.withGain(gain, () => {
@@ -765,6 +919,14 @@ export class AudioBus {
     // a faster reload (a perk) plays the same steps closer together
     const k = weapon && secs && WEAPONS[weapon].reload > 0 ? Math.min(1, secs / WEAPONS[weapon].reload) : 1;
     const at = (ms: number, f: () => void): void => this.later(() => this.withGain(gain, f), ms * k);
+    // A recorded reload is stretched to the weapon's own reload time. The
+    // shotgun keeps its loaded shells and ends on the recorded pump.
+    const fit = (name: ClipName, secs0: number): boolean => {
+      const want = (secs ?? (weapon ? WEAPONS[weapon].reload : secs0)) || secs0;
+      const take = this.clips.get(name)?.[0];
+      const rate = take ? clamp((take.buf.duration - take.lead) / Math.max(0.3, want * 0.95), 0.8, 1.6) : 1;
+      return this.clip(name, 0, CLIP_GAIN.reload, { rate });
+    };
     const magOut = (): void => this.noise(0.05, 900, 0.1, 'bandpass', 0, 2);
     const magIn = (): void => {
       this.noise(0.06, 1400, 0.09, 'bandpass', 0, 2);
@@ -775,6 +937,7 @@ export class AudioBus {
       case 'smoke':
       case 'molotov':
         // the next one comes out of a bag: cloth, no metal
+        if (this.clip('cloth', 0, CLIP_GAIN.cloth, { jitter: 0.05 })) return;
         this.noise(0.12, 700, 0.05, 'bandpass', 0, 1.4);
         at(260, () => this.noise(0.08, 1100, 0.04, 'bandpass', 0, 1.6));
         return;
@@ -786,11 +949,16 @@ export class AudioBus {
             this.tone(210, 0.03, 0.05, 'square', 170);
           });
         }
+        if (this.hasClip('pump')) {
+          at(1640, () => { this.clip('pump', 0, CLIP_GAIN.pump * 1.2); });
+          return;
+        }
         at(1700, () => this.noise(0.07, 800, 0.13, 'bandpass', 0, 2.2));
         at(1820, () => this.noise(0.06, 1300, 0.12, 'bandpass', 0, 2.2));
         return;
       case 'rifle':
         // bolt back, magazine swap, bolt home
+        if (fit('reloadRifle', 2)) return;
         this.noise(0.05, 2000, 0.09, 'bandpass', 0, 2.6);
         at(380, magOut);
         at(950, magIn);
@@ -801,6 +969,7 @@ export class AudioBus {
         return;
       case 'smg':
         // magazine swap, then the charging handle snaps forward
+        if (fit('reloadRifle', 1.55)) return;
         magOut();
         at(520, magIn);
         at(1050, () => {
@@ -810,6 +979,7 @@ export class AudioBus {
         return;
       default:
         // pistol: magazine out, in, slide released
+        if (fit('reloadPistol', 1.1)) return;
         magOut();
         at(380, magIn);
         at(720, () => this.tone(320, 0.05, 0.08, 'square', 220));
@@ -882,9 +1052,11 @@ export class AudioBus {
   /** A bottle breaks, then the fuel catches with a soft whoomp and crackles. */
   molotov(pan = 0): void {
     // glass: a bright, short shatter with a few ringing shards
-    this.noise(0.09, 5200, 0.16, 'highpass', pan);
-    this.tone(2900, 0.05, 0.03, 'sine', 2100, pan);
-    this.tone(3700, 0.04, 0.02, 'sine', 3100, pan * 1.2);
+    if (!this.clip('glass', pan, CLIP_GAIN.glass, { jitter: 0.05 })) {
+      this.noise(0.09, 5200, 0.16, 'highpass', pan);
+      this.tone(2900, 0.05, 0.03, 'sine', 2100, pan);
+      this.tone(3700, 0.04, 0.02, 'sine', 3100, pan * 1.2);
+    }
     // the fuel lights a beat later: low and breathy, then a crackle
     this.later(() => {
       this.noise(0.42, 520, 0.2, 'lowpass', pan);
@@ -962,6 +1134,7 @@ export class AudioBus {
 
   /** A bite or claw that lands: each enemy kind keeps its own voice. */
   bite(kind: EnemyKind, pan = 0): void {
+    if (kind === 'dog') this.clip('dogSnarl', pan, CLIP_GAIN.dogGrowl, { rate: 1.15, jitter: 0.06, maxDur: 0.4 });
     const v = voiceOf(kind);
     const small = v.weight <= 0.25;
     const dur = 0.06 + 0.05 * v.weight;
@@ -1115,12 +1288,17 @@ export class AudioBus {
 
   /** A weapon coming off the shoulder: cloth, a strap and a metal click. */
   switchWeapon(pan = 0): void {
+    if (this.clip('cloth', pan, CLIP_GAIN.cloth, { jitter: 0.06, maxDur: 0.32 })) {
+      this.tone(330, 0.04, 0.03, 'square', 220, pan);
+      return;
+    }
     this.noise(0.07, 720, 0.06, 'bandpass', pan, 1.6);
     this.tone(330, 0.04, 0.04, 'square', 220, pan);
   }
 
   /** A thrown grenade: cloth and pin, not a gunshot. */
   throwGrenade(pan = 0, kind?: 'frag' | 'smoke' | 'molotov'): void {
+    if (this.clip('throw', pan, CLIP_GAIN.toss, { jitter: 0.06 })) return;
     this.noise(0.16, kind === 'smoke' ? 900 : kind === 'molotov' ? 1100 : 1300, 0.08, 'bandpass', pan, 2);
     this.tone(320, 0.12, 0.04, 'triangle', 180, pan);
   }
@@ -1146,8 +1324,12 @@ export class AudioBus {
     const vocal = cue.pitch * v.state;
     try {
       switch (cue.method) {
-        case 'growl': this.growl(pan, vocal, bus, effective, v); break;
+        case 'growl':
+          if (this.groan(kind, state, cue.pitch, pan, bus, effective)) break;
+          this.growl(pan, vocal, bus, effective, v);
+          break;
         case 'snarl':
+          if (this.groan(kind, state, cue.pitch, pan, bus, effective)) break;
           this.growl(pan, vocal, bus, effective, v);
           this.withGain(effective, () => this.noise(0.12, v.snarl * 1.7, 0.06, 'bandpass', pan, 2, bus));
           break;
@@ -1159,6 +1341,21 @@ export class AudioBus {
       this.eventBus = oldBus;
       this.voicePriority = oldPriority;
     }
+  }
+
+  /** A recorded voice for an AI state: dogs bark when they find you and
+      growl or snarl after; the dead groan, pitched to their size. */
+  private groan(kind: EnemyKind, state: EnemyAIState, pitch: number, pan: number, bus: SoundBus, gain: number): boolean {
+    if (kind === 'dog') {
+      const name: ClipName = state === 'detect' ? 'dogBark' : state === 'windup' ? 'dogSnarl' : 'dogGrowl';
+      const lvl = name === 'dogBark' ? CLIP_GAIN.dogBark : CLIP_GAIN.dogGrowl;
+      return this.clip(name, pan, lvl * gain, { bus, jitter: 0.07, rate: name === 'dogBark' ? 1 : 0.95 + 0.1 * pitch });
+    }
+    const rate = groanRate(voiceOf(kind).state) * Math.pow(pitch, 0.25);
+    // a long groan from far away is cut short so a horde does not smear
+    return this.clip('zombie', pan, CLIP_GAIN.groan * gain, {
+      bus, rate, jitter: 0.05, maxDur: gain < 0.35 ? 0.7 : undefined
+    });
   }
 
   /** The run is over after the last survivor falls: a low final tone. */
@@ -1220,7 +1417,7 @@ export class AudioBus {
       switch (cue.method) {
         case 'shot':
           if (e.t === 'shot' && e.weapon !== 'frag' && e.weapon !== 'smoke' && e.weapon !== 'molotov' && e.weapon !== 'knife') {
-            this.shot(e.weapon, pan, gain);
+            this.shot(e.weapon, pan, gain, `${e.npc ? 'n' : 'p'}${e.player}`);
           }
           break;
         case 'throwGrenade':

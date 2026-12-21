@@ -163,6 +163,33 @@ handles.
   lower, heavier swing than the knife.
 - The weapon panel shows what the switch button changes to next.
 
+## Recorded sounds (2026-12-21)
+
+- The guns, reloads, the dead, dogs, footsteps, cloth, doors and the molotov's
+  glass are now real recordings: 35 CC0 clips (196 KB of MP3) in `src/sfx/`,
+  credited in `src/sfx/CREDITS.md` and cut by `scripts/cutsfx.py`. Vite inlines
+  them, so the game is still one offline HTML file (861 KB, was 589 KB).
+- They decode after the first tap (about 80 ms on the audit machine). Until
+  then, or on a browser that cannot decode MP3, every cue plays its old
+  synthesized sound, so nothing waits on them.
+- Guns: pistol is a Walther PPQ, SMG a Carl Gustav M45, shotgun a Mossberg
+  with a recorded pump after each shot, rifle an AR-15. In a burst each report
+  cuts the last one's tail (per shooter), so automatic fire stays a rattle.
+- Reloads are stretched to each weapon's reload time; the shotgun loads its
+  shells and ends on the recorded pump.
+- The dead groan from six recorded voices, pitched by kind (a brute or the
+  abomination lower, babies and skitters higher). Dogs bark when they find
+  you, growl while chasing and snarl before the bite.
+- Footsteps are recorded boots, muffled on carpet and brighter on tile.
+- Levels were measured in Chrome against the synthesized cues (loudest 50 ms):
+  guns about 1.2x their old level, the rest within about 1.3x, so the
+  critical-cue margins over the ambience still hold (`CLIP_GAIN` in
+  `src/audio.ts`).
+- The audio gate now also hands test buffers to the sound bus and checks that
+  every recorded clip is played by a cue, on the right bus, without the synth
+  stacked on top, that a burst keeps one tail, that reloads fit the reload
+  time, and that a brute groans lower than a shambler.
+
 ## Checks
 
 Every `npm test` gate passes, including `feeding` (re-pinned to the new rooms)

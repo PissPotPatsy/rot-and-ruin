@@ -1,6 +1,6 @@
 /* Rot & Ruin — offline shell. The whole game is one HTML file, so caching
    the document is enough to make every run work with no network at all. */
-const CACHE = 'rotruin-v12';
+const CACHE = 'rotruin-v13';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {

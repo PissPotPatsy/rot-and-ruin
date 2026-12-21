@@ -78,6 +78,13 @@ is in `scripts/budget.ts`. After a deliberate speed change, run the bench three
 times on an idle machine, take the median and update the baseline. A different
 host needs its own baselines.
 
+## Sound
+
+Guns, reloads, the dead, dogs, footsteps, doors and breaking glass are real
+recordings (35 CC0 clips, credited in [`src/sfx/CREDITS.md`](src/sfx/CREDITS.md)),
+built into the page so it still plays offline. The rest of the mix is
+synthesized, and it stands in for any recording until it has loaded.
+
 ## Controls
 
 Keyboard, mouse or touch — the field manual on the start screen covers the

@@ -5,6 +5,8 @@ import {
   AUDIO_AUDIT_EVENTS, DIRECT_CUES, ENEMY_KINDS, SLAM_KINDS, SOUND_CUES, cueForEvent, soundKey
 } from '../src/audioCoverage';
 import type { Remain, RoomZone, SimEvent, StepSurface } from '../src/sim/types';
+import { CLIP_URLS, type ClipName } from '../src/sfx';
+import { WEAPONS } from '../src/sim/config';
 import {
   FakeAudioContext as FakeContext, OCTAVE_BANDS, cueSpectrum, downstreamGain, isBedSource,
   pathGain, sourceSpectrum, voiceGain, type SpectrumBand
@@ -51,6 +53,8 @@ export interface MixMetrics {
   worstMargin: number;
   worstStateInterval: number;
   bedRestored: number;
+  /** recorded clips the clip gate heard played by a cue */
+  clipsUsed?: number;
   spectral: Record<string, SpectralClassReport>;
 }
 
@@ -1524,6 +1528,109 @@ export async function audioAudit(): Promise<AudioAuditResult> {
     if (mix.worstStateInterval < STATE_CUE_INTERVAL - 0.001) {
       fail(`state cues machine-gun: ${mix.worstStateInterval.toFixed(3)}s < ${STATE_CUE_INTERVAL}s`);
     }
+
+    // Recorded clips. A real browser decodes them after the first tap; here a
+    // test buffer stands in for each take, so the gate proves every cue that
+    // owns a recording plays it (and not the synth), on the right bus, and
+    // that a burst keeps only one tail.
+    const clipCtx = new FakeContext();
+    if (win) win.AudioContext = function (): FakeContext { return clipCtx; } as unknown as typeof AudioContext;
+    const clipAudio = new AudioBus();
+    clipAudio.unlock();
+    const testBufs = new Map<ClipName, unknown>();
+    for (const name of Object.keys(CLIP_URLS) as ClipName[]) {
+      const length = 4800;
+      const data = new Float32Array(length);
+      for (let i = 0; i < length; i++) data[i] = i < 96 ? 0 : Math.sin(i * 0.3) * Math.exp(-i / 900);
+      const buf = { length, sampleRate: 48000, duration: length / 48000, numberOfChannels: 1, getChannelData: () => data };
+      testBufs.set(name, buf);
+      clipAudio.addClip(name, buf as unknown as AudioBuffer);
+      if (!clipAudio.hasClip(name)) fail(`clip did not register: ${name}`);
+    }
+    const playedClips = new Set<ClipName>();
+    const clipRun = (label: string, play: () => void): { name: ClipName | null; src: typeof clipCtx.nodes[number] | null; oscs: number } => {
+      const start = clipCtx.created;
+      play();
+      const made = clipCtx.nodes.slice(start);
+      const src = made.find((n) => n.kind === 'source' && [...testBufs.values()].includes(n.buffer)) ?? null;
+      const name = src ? ([...testBufs].find(([, b]) => b === src.buffer)?.[0] ?? null) : null;
+      if (name) playedClips.add(name);
+      else fail(`no recorded clip for ${label}`);
+      return { name, src, oscs: made.filter((n) => n.kind === 'osc').length };
+    };
+    const gunEvent = (weapon: 'pistol' | 'smg' | 'shotgun' | 'rifle', player = 0): SimEvent =>
+      ({ t: 'shot', x: 0, y: 0, a: 0, weapon, player });
+    for (const gun of ['pistol', 'smg', 'shotgun', 'rifle'] as const) {
+      const r = clipRun(`shot:${gun}`, () => clipAudio.playEvent(gunEvent(gun), 0));
+      if (r.name !== gun) fail(`shot:${gun} played ${r.name}`);
+      if (r.oscs > 0) fail(`shot:${gun} stacked the synth report on the recording (${r.oscs} oscillators)`);
+      let pannerNode = r.src;
+      while (pannerNode && pannerNode.kind !== 'panner') pannerNode = pannerNode.nodes[0];
+      const routedGain = pannerNode ? downstreamGain(pannerNode) : -1;
+      if (Math.abs(routedGain - BUS_GAIN.sfx) > 0.001) fail(`shot:${gun} used the wrong bus: ${routedGain}`);
+    }
+    // the shotgun's pump follows its report
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 360));
+    // a burst: the second report chokes the first; another shooter does not
+    const b1 = clipRun('burst 1', () => clipAudio.playEvent(gunEvent('smg', 0), 0));
+    const other = clipRun('other shooter', () => clipAudio.playEvent(gunEvent('smg', 1), 0));
+    clipRun('burst 2', () => clipAudio.playEvent(gunEvent('smg', 0), 0));
+    const lastGain = (src: typeof b1.src): number => {
+      const g = src?.nodes[0];
+      return g ? g.gain.value : 1;
+    };
+    if (!(lastGain(b1.src) < 0.01)) fail(`automatic fire kept every tail: first report gain ${lastGain(b1.src)}`);
+    if (!(lastGain(other.src) > 0.1)) fail(`one shooter's burst cut another's report: ${lastGain(other.src)}`);
+    // reloads fit the weapon's reload time
+    for (const [weapon, want] of [['pistol', 'reloadPistol'], ['smg', 'reloadRifle'], ['rifle', 'reloadRifle']] as const) {
+      const secs = WEAPONS[weapon].reload;
+      const r = clipRun(`reload:${weapon}`, () => clipAudio.playEvent({ t: 'reload', x: 0, y: 0, player: 0, weapon, secs } as SimEvent, 0));
+      if (r.name !== want) fail(`reload:${weapon} played ${r.name}`);
+      const rate = r.src?.playbackRate.value ?? 0;
+      if (rate < 0.8 || rate > 1.6) fail(`reload:${weapon} rate ${rate}`);
+    }
+    // the shotgun loads shells (synth) and ends on the recorded pump
+    const pumpBefore = clipCtx.created;
+    clipAudio.playEvent({ t: 'reload', x: 0, y: 0, player: 0, weapon: 'shotgun', secs: 0.4 } as SimEvent, 0);
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 520));
+    if (clipCtx.nodes.slice(pumpBefore).some((n) => n.buffer === testBufs.get('pump'))) playedClips.add('pump');
+    else fail('shotgun reload did not end on the pump');
+    clipRun('reload:frag', () => clipAudio.playEvent({ t: 'reload', x: 0, y: 0, player: 0, weapon: 'frag', secs: 1 } as SimEvent, 0));
+    // the dead and the dogs
+    const dogDetect = clipRun('dog detect', () => clipAudio.playState('detect', 'dog', 0, 1));
+    if (dogDetect.name !== 'dogBark') fail(`a dog that finds you should bark, got ${dogDetect.name}`);
+    const dogWind = clipRun('dog windup', () => clipAudio.playState('windup', 'dog', 0, 1));
+    if (dogWind.name !== 'dogSnarl') fail(`a dog about to bite should snarl, got ${dogWind.name}`);
+    const dogChase = clipRun('dog chase', () => clipAudio.playState('chase', 'dog', 0, 1));
+    if (dogChase.name !== 'dogGrowl') fail(`a chasing dog should growl, got ${dogChase.name}`);
+    const groanRates = new Map<string, number>();
+    for (const kind of ['shambler', 'brute', 'baby', 'abomination'] as const) {
+      const r = clipRun(`groan:${kind}`, () => clipAudio.playState('chase', kind, 0, 1));
+      if (r.name !== 'zombie') fail(`${kind} groan played ${r.name}`);
+      groanRates.set(kind, r.src?.playbackRate.value ?? 0);
+    }
+    if (!((groanRates.get('brute') ?? 9) < (groanRates.get('shambler') ?? 0) * 0.85)) fail(`brute groan not lower than a shambler: ${[...groanRates]}`);
+    if (!((groanRates.get('baby') ?? 0) > (groanRates.get('shambler') ?? 9) * 1.2)) fail(`baby groan not higher than a shambler: ${[...groanRates]}`);
+    const farGroan = clipRun('far groan', () => clipAudio.playState('wander', 'shambler', 0, 0.12));
+    const farPeak = Math.max(0, ...(farGroan.src?.nodes[0]?.gain.values ?? [1]));
+    if (farPeak > 0.05) fail(`a far groan bypassed distance gain: ${farPeak}`);
+    clipRun('dog bite', () => clipAudio.playEvent({ t: 'attack', x: 0, y: 0, kind: 'dog' }, 0));
+    // feet, doors, cloth, glass
+    for (const surface of ['wood', 'carpet', 'tile', 'concrete', 'asphalt'] as StepSurface[]) {
+      const start = clipCtx.created;
+      const r = clipRun(`step:${surface}`, () => clipAudio.playDirect(`step:${surface}`, 0, true, false));
+      if (r.name !== 'step') fail(`step:${surface} played ${r.name}`);
+      const lp = clipCtx.nodes.slice(start).find((n) => n.kind === 'filter' && n.type === 'lowpass');
+      if (surface === 'carpet' && !(lp && lp.frequency.value < 1500)) fail('carpet steps are not muffled');
+    }
+    clipRun('door', () => clipAudio.playDirect('door', 0, true, false));
+    clipRun('switch', () => clipAudio.playEvent({ t: 'switch', x: 0, y: 0, player: 0 } as SimEvent, 0));
+    clipRun('throw', () => clipAudio.playEvent({ t: 'shot', x: 0, y: 0, a: 0, weapon: 'frag', player: 0 }, 0));
+    clipRun('molotov', () => clipAudio.playEvent({ t: 'explode', x: 0, y: 0, r: 100, kind: 'molotov' } as SimEvent, 0));
+    for (const name of Object.keys(CLIP_URLS) as ClipName[]) {
+      if (!playedClips.has(name)) fail(`recorded clip never used by any cue: ${name}`);
+    }
+    mix.clipsUsed = playedClips.size;
   } finally {
     Math.random = previousRandom;
     if (win) win.AudioContext = previous;
