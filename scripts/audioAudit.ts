@@ -55,6 +55,8 @@ export interface MixMetrics {
   bedRestored: number;
   /** recorded clips the clip gate heard played by a cue */
   clipsUsed?: number;
+  /** cues that still build an oscillator with every recording loaded */
+  synthLeft?: number;
   spectral: Record<string, SpectralClassReport>;
 }
 
@@ -1548,14 +1550,23 @@ export async function audioAudit(): Promise<AudioAuditResult> {
       if (!clipAudio.hasClip(name)) fail(`clip did not register: ${name}`);
     }
     const playedClips = new Set<ClipName>();
-    const clipRun = (label: string, play: () => void): { name: ClipName | null; src: typeof clipCtx.nodes[number] | null; oscs: number } => {
+    const clipBus = (): AudioBus => {
+      const b = new AudioBus();
+      b.unlock();
+      for (const [name, buf] of testBufs) b.addClip(name, buf as unknown as AudioBuffer);
+      return b;
+    };
+    const clipRun = (label: string, play: () => void, _bus?: AudioBus): { name: ClipName | null; src: typeof clipCtx.nodes[number] | null; oscs: number } => {
       const start = clipCtx.created;
       play();
       const made = clipCtx.nodes.slice(start);
       const src = made.find((n) => n.kind === 'source' && [...testBufs.values()].includes(n.buffer)) ?? null;
       const name = src ? ([...testBufs].find(([, b]) => b === src.buffer)?.[0] ?? null) : null;
-      if (name) playedClips.add(name);
-      else fail(`no recorded clip for ${label}`);
+      for (const n of made) {
+        const hit = [...testBufs].find(([, b]) => b === n.buffer);
+        if (hit) playedClips.add(hit[0]);
+      }
+      if (!name) fail(`no recorded clip for ${label}`);
       return { name, src, oscs: made.filter((n) => n.kind === 'osc').length };
     };
     const gunEvent = (weapon: 'pistol' | 'smg' | 'shotgun' | 'rifle', player = 0): SimEvent =>
@@ -1603,18 +1614,23 @@ export async function audioAudit(): Promise<AudioAuditResult> {
     if (dogWind.name !== 'dogSnarl') fail(`a dog about to bite should snarl, got ${dogWind.name}`);
     const dogChase = clipRun('dog chase', () => clipAudio.playState('chase', 'dog', 0, 1));
     if (dogChase.name !== 'dogGrowl') fail(`a chasing dog should growl, got ${dogChase.name}`);
-    const groanRates = new Map<string, number>();
-    for (const kind of ['shambler', 'brute', 'baby', 'abomination'] as const) {
-      const r = clipRun(`groan:${kind}`, () => clipAudio.playState('chase', kind, 0, 1));
-      if (r.name !== 'zombie') fail(`${kind} groan played ${r.name}`);
-      groanRates.set(kind, r.src?.playbackRate.value ?? 0);
+    // every kind has its own recorded voice, death and attack, not one voice
+    // pitched up and down
+    const kindSets = new Map<string, string>();
+    for (const kind of ENEMY_KINDS) {
+      const fresh = clipBus();
+      const v = clipRun(`voice:${kind}`, () => fresh.playState('chase', kind, 0, 1), fresh);
+      const d = clipRun(`kill:${kind}`, () => fresh.playEvent({ t: 'kill', x: 0, y: 0, kind, boss: false }, 0), fresh);
+      const a = clipRun(`attack:${kind}`, () => fresh.playEvent({ t: 'attack', x: 0, y: 0, kind }, 0), fresh);
+      const set = `${v.name}|${d.name}|${a.name}`;
+      for (const [other, otherSet] of kindSets) {
+        if (otherSet.split('|')[0] === v.name) fail(`${kind} shares its voice with ${other}: ${v.name}`);
+      }
+      kindSets.set(kind, set);
     }
-    if (!((groanRates.get('brute') ?? 9) < (groanRates.get('shambler') ?? 0) * 0.85)) fail(`brute groan not lower than a shambler: ${[...groanRates]}`);
-    if (!((groanRates.get('baby') ?? 0) > (groanRates.get('shambler') ?? 9) * 1.2)) fail(`baby groan not higher than a shambler: ${[...groanRates]}`);
     const farGroan = clipRun('far groan', () => clipAudio.playState('wander', 'shambler', 0, 0.12));
     const farPeak = Math.max(0, ...(farGroan.src?.nodes[0]?.gain.values ?? [1]));
     if (farPeak > 0.05) fail(`a far groan bypassed distance gain: ${farPeak}`);
-    clipRun('dog bite', () => clipAudio.playEvent({ t: 'attack', x: 0, y: 0, kind: 'dog' }, 0));
     // feet, doors, cloth, glass
     for (const surface of ['wood', 'carpet', 'tile', 'concrete', 'asphalt'] as StepSurface[]) {
       const start = clipCtx.created;
@@ -1623,10 +1639,45 @@ export async function audioAudit(): Promise<AudioAuditResult> {
       const lp = clipCtx.nodes.slice(start).find((n) => n.kind === 'filter' && n.type === 'lowpass');
       if (surface === 'carpet' && !(lp && lp.frequency.value < 1500)) fail('carpet steps are not muffled');
     }
-    clipRun('door', () => clipAudio.playDirect('door', 0, true, false));
-    clipRun('switch', () => clipAudio.playEvent({ t: 'switch', x: 0, y: 0, player: 0 } as SimEvent, 0));
-    clipRun('throw', () => clipAudio.playEvent({ t: 'shot', x: 0, y: 0, a: 0, weapon: 'frag', player: 0 }, 0));
-    clipRun('molotov', () => clipAudio.playEvent({ t: 'explode', x: 0, y: 0, r: 100, kind: 'molotov' } as SimEvent, 0));
+    // A sweep of everything the game can play, each on a fresh bus so the
+    // voice cap cannot hide a cue: every event, every direct cue, every state
+    // of every kind, the beds, the heart, breath, lure and the end of a run.
+    // Any recording nothing plays fails the gate, and so does any cue that
+    // still makes a synthesized oscillator once its recordings are loaded.
+    const sweepStart = clipCtx.created;
+    const synthLeft = new Set<string>();
+    const sweep = (label: string, play: (b: AudioBus) => void): void => {
+      const b = clipBus();
+      const before = clipCtx.created;
+      play(b);
+      if (clipCtx.nodes.slice(before).some((n) => n.kind === 'osc')) synthLeft.add(label);
+    };
+    for (const e of AUDIO_AUDIT_EVENTS) sweep(`event:${soundKey(e)}`, (b) => b.playEvent(e, 0));
+    for (const key of Object.keys(DIRECT_CUES)) sweep(`direct:${key}`, (b) => b.playDirect(key, 0, true, false));
+    for (const kind of ENEMY_KINDS) {
+      for (const state of ENEMY_AI_STATES) sweep(`state:${state}:${kind}`, (b) => b.playState(state, kind, 0, 1));
+      sweep(`growl:${kind}`, (b) => b.growl(0, 1, 'ambient', 1, undefined, kind));
+      sweep(`feedLoop:${kind}`, (b) => b.feedLoop(0, 1, kind));
+    }
+    sweep('bed', (b) => { b.startBed(); b.setRoomTone('house'); b.setDread(0.8); });
+    sweep('breathe', (b) => b.breathe(1));
+    sweep('heartbeat', (b) => b.heartbeat(1));
+    sweep('dry', (b) => b.dry());
+    sweep('lure', (b) => b.lureBeep(0, 1));
+    sweep('levelUp', (b) => b.levelUp());
+    sweep('death', (b) => b.death());
+    sweep('over', (b) => b.over());
+    // delayed layers (pump, shells, casings, the molotov's fire) land here
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 2200));
+    for (const n of clipCtx.nodes.slice(sweepStart)) {
+      const hit = [...testBufs].find(([, b]) => b === n.buffer);
+      if (hit) playedClips.add(hit[0]);
+    }
+    // wind and dread beds stay synthesized only where no recording exists
+    const allowedSynth = new Set(['bed']);
+    const leftover = [...synthLeft].filter((l) => !allowedSynth.has(l));
+    if (leftover.length) fail(`still synthesized with recordings loaded: ${leftover.slice(0, 12).join(', ')}${leftover.length > 12 ? ` (+${leftover.length - 12})` : ''}`);
+    mix.synthLeft = leftover.length;
     for (const name of Object.keys(CLIP_URLS) as ClipName[]) {
       if (!playedClips.has(name)) fail(`recorded clip never used by any cue: ${name}`);
     }

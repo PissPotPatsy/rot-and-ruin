@@ -80,10 +80,15 @@ host needs its own baselines.
 
 ## Sound
 
-Guns, reloads, the dead, dogs, footsteps, doors and breaking glass are real
-recordings (35 CC0 clips, credited in [`src/sfx/CREDITS.md`](src/sfx/CREDITS.md)),
-built into the page so it still plays offline. The rest of the mix is
-synthesized, and it stands in for any recording until it has loaded.
+Every sound in the game is a real recording: guns, reloads, each kind of
+zombie's own voice, death and attack, dogs, hits, explosions, the survivor's
+cries, footsteps, doors, pickups, the wind and the menus. The title screen has
+its own theme, and an in-game theme comes back every few minutes of play (turn
+music off under Calibrate). All of it is built into the page, so it still plays
+offline. Sources and licences are in [`src/sfx/CREDITS.md`](src/sfx/CREDITS.md):
+mostly CC0, plus three CC BY 3.0 packs by Michel Baradari (apollo-music.de).
+The old built-in synth sounds only stand in for the first moment after the
+first tap, while the recordings decode.
 
 ## Controls
 

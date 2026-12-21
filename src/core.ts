@@ -183,6 +183,8 @@ export function sanitizeInput(raw: unknown): InputState | null {
 export interface Settings {
   quality: 'low' | 'med' | 'high';
   sound: boolean;
+  /** the menu theme and the in-game theme that comes back now and then */
+  music: boolean;
   volume: number;
   shake: boolean;
   numbers: boolean;
@@ -207,6 +209,7 @@ const RUN_KEY = 'rotruin.run.v2';
 export const DEFAULT_SETTINGS: Settings = {
   quality: 'high',
   sound: true,
+  music: true,
   volume: 0.8,
   shake: true,
   numbers: true,
@@ -237,6 +240,7 @@ export function loadSettings(): Settings {
   if (s) {
     if (s.quality === 'low' || s.quality === 'med' || s.quality === 'high') out.quality = s.quality;
     if (typeof s.sound === 'boolean') out.sound = s.sound;
+    if (typeof s.music === 'boolean') out.music = s.music;
     if (typeof s.volume === 'number' && isFinite(s.volume)) out.volume = clamp(s.volume, 0, 1);
     if (typeof s.shake === 'boolean') out.shake = s.shake;
     if (typeof s.numbers === 'boolean') out.numbers = s.numbers;

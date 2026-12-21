@@ -747,6 +747,7 @@ export class Game {
     saveSettings(this.settings);
     this.audio.setEnabled(this.settings.sound);
     this.audio.setVolume(this.settings.volume);
+    this.audio.setMusic(this.settings.music);
     this.ui.syncSettings(this.settings);
   }
 
@@ -848,6 +849,10 @@ export class Game {
       this.renderer.render(this.state, this.world, p, this.settings, 0, rawDt, eyes,
         p.alive ? p : undefined);
     }
+    // the menu theme on the title and after a death; in a run, the game theme
+    // comes back every few minutes and the clock waits while paused
+    this.audio.music(this.mode === 'menu' || this.mode === 'dead' ? 'menu'
+      : this.mode === 'playing' ? 'play' : 'hold', dt);
 
     requestAnimationFrame(this.frame);
   }
@@ -1175,7 +1180,7 @@ export class Game {
         const nearGain = clamp(1 - range / 1200, 0.12, 1);
         // This is a non-critical ambient growl, not a state-entry cue. It must
         // not bypass the state-cue rate limit.
-        this.audio.growl(pan, 0.75 + Math.random() * 0.5, 'ambient', nearGain);
+        this.audio.growl(pan, 0.75 + Math.random() * 0.5, 'ambient', nearGain, undefined, e.kind);
       }
     }
     const viewer = st.players.find((q) => q.alive) ?? p;

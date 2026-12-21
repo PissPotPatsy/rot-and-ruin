@@ -82,6 +82,7 @@ export class UI {
         const v = btn.dataset.v || '';
         if (key === 'quality') this.settingsBuffered.quality = v as Settings['quality'];
         else if (key === 'sound') this.settingsBuffered.sound = v === 'on';
+        else if (key === 'music') this.settingsBuffered.music = v === 'on';
         else if (key === 'shake') this.settingsBuffered.shake = v === 'on';
         else if (key === 'numbers') this.settingsBuffered.numbers = v === 'on';
         else if (key === 'minimap') this.settingsBuffered.minimap = v === 'on';

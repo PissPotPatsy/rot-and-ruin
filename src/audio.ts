@@ -3,7 +3,7 @@ import { cueForEvent, DIRECT_CUES, ENEMY_STATE_CUES, type SoundBus } from './aud
 import type { EnemyAIState } from './sim/lifecycle';
 import type { EnemyKind, ImpactMaterial, PickupKind, RoomZone, SimEvent, SlamKind, StepSurface, WeaponId } from './sim/types';
 import { WEAPONS } from './sim/config';
-import { CLIP_URLS, type ClipName } from './sfx';
+import { CLIP_URLS, MUSIC_URLS, type ClipName, type MusicName } from './sfx';
 
 /* ============================================================
    audio — recorded clips for guns, reloads, the dead, dogs, feet,
@@ -33,10 +33,6 @@ interface ClipOpts {
   priority?: number;
 }
 
-/** Playback rate of the recorded groan for each kind: big things lower. */
-function groanRate(state: number): number {
-  return clamp(Math.pow(state, 0.6), 0.55, 1.6);
-}
 
 type GunId = Exclude<WeaponId, 'frag' | 'smoke' | 'molotov' | 'knife'>;
 
@@ -132,8 +128,45 @@ const SHOTS: Record<GunId, { dur: number; lp: number; gain: number; thump: numbe
 export const CLIP_GAIN = {
   pistol: 0.72, smg: 0.3, shotgun: 1, rifle: 0.58,
   pump: 0.06, reload: 0.08, groan: 0.1, dogGrowl: 0.13, dogBark: 0.13,
-  step: 0.06, cloth: 0.1, toss: 0.1, glass: 0.12, door: 0.1
+  step: 0.08, cloth: 0.1, toss: 0.1, glass: 0.12, door: 0.1,
+  // second pass: the voices of each kind, the player, hits, blasts, beds
+  voice: 0.13, death: 0.3, attack: 0.06, pain: 0.16, playerDeath: 0.3,
+  punch: 0.023, crit: 0.066, fleshHit: 0.017, splat: 0.14, gore: 0.3,
+  hitWood: 0.22, hitMetal: 0.13, hitGlass: 0.11,
+  fall: 0.6, swish: 0.065, dodge: 0.02, casing: 0.012, shell: 0.06,
+  boom: 0.55, boomSmall: 0.4, fire: 0.3, stomp: 0.26, slime: 0.14, bubble: 0.08, eat: 0.13,
+  howl: 0.15, rise: 0.16, moan: 0.13, scream: 0.27, spit: 0.1,
+  click: 0.07, bong: 0.1, confirm: 0.07, tick: 0.08, flash: 0.15, dryClick: 0.09,
+  gunGrab: 0.11, coins: 0.09, latch: 0.08, leather: 0.08, creak: 0.045, beep: 0.05,
+  ready: 0.05, levelUp: 0.07, heart: 0.09, breath: 0.12,
+  wind: 1.7, dread: 0.9, feedLoop: 1
 } as const;
+
+/** Each kind's recorded voice, levelled against the shambler's in Chrome. */
+const VOICE_LEVEL: Record<EnemyKind, number> = {
+  shambler: 1, runner: 1, dog: 1, brute: 0.53, spitter: 0.63, screamer: 0.8,
+  bloater: 1, stalker: 1.15, ballbag: 0.58, skitter: 1.7, baby: 0.9, abomination: 0.61
+};
+
+/** The music's own level under the master volume. */
+export const MUSIC_GAIN = { menu: 0.42, game: 0.3 } as const;
+/** First in-game theme after this many seconds of play, then every gap. */
+export const MUSIC_FIRST = 50;
+export const MUSIC_GAP: readonly [number, number] = [150, 240];
+
+const KIND_CLIP: Record<EnemyKind, string> = {
+  shambler: 'Shambler', runner: 'Runner', dog: 'Dog', brute: 'Brute', spitter: 'Spitter',
+  screamer: 'Screamer', bloater: 'Bloater', stalker: 'Stalker', ballbag: 'Ballbag',
+  skitter: 'Skitter', baby: 'Baby', abomination: 'Abomination'
+};
+
+/** The recorded group for one kind: v = voice, d = death, a = attack. */
+export function kindClip(part: 'v' | 'd' | 'a', kind?: EnemyKind): ClipName | null {
+  const k = kind ?? 'shambler';
+  if (k === 'dog') return part === 'v' ? 'dogGrowl' : part === 'a' ? 'dogSnarl' : 'dDog';
+  const name = `${part}${KIND_CLIP[k]}`;
+  return name in CLIP_URLS ? name as ClipName : null;
+}
 
 export class AudioBus {
   private ctx: AudioContext | null = null;
@@ -162,11 +195,14 @@ export class AudioBus {
   static readonly MAX_VOICES = 56;
   private bed: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
-  private drone: OscillatorNode | null = null;
+  private drone: AudioScheduledSourceNode | null = null;
   private droneGain: GainNode | null = null;
+  private droneScale = 1;
   private wind: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
+  /** the recorded wind is quieter than the noise it replaces */
+  private windScale = 1;
   /** the slow filter sweep on the wind; stopped with the wind */
   private windLfo: OscillatorNode | null = null;
   private lfoGain: GainNode | null = null;
@@ -190,12 +226,20 @@ export class AudioBus {
   private feedLfo: OscillatorNode | null = null;
   private feedLfoGain: GainNode | null = null;
   private feedOn = false;
+  private feedChew = false;
   private feedKind?: EnemyKind;
   /** decoded recordings by name; empty until the first tap has decoded them */
   private readonly clips = new Map<ClipName, Clip[]>();
   private clipsLoading = false;
   /** the last voice for each choke key, so a burst keeps only one tail */
   private readonly chokes = new Map<string, { src: AudioBufferSourceNode; g: GainNode }>();
+  private musicOn = true;
+  private musicEl: HTMLAudioElement | null = null;
+  private musicName: MusicName | null = null;
+  private musicGain: GainNode | null = null;
+  private musicNode: MediaElementAudioSourceNode | null = null;
+  /** seconds of play until the in-game theme comes back */
+  private musicWait = MUSIC_FIRST;
 
   /** True while the wet rending loop is running. The frame harness reads it
       to prove the loop stops when the corpse is consumed. */
@@ -214,6 +258,7 @@ export class AudioBus {
 
   setEnabled(on: boolean): void {
     this.enabled = on;
+    if (!on) this.stopMusic(0.2);
     if (this.master) this.master.gain.value = on ? 0.5 * this.volume : 0;
   }
 
@@ -281,12 +326,14 @@ export class AudioBus {
     const c = this.ctx;
     if (!c || !this.bed || !this.noiseBuf || this.wind) return;
     const src = c.createBufferSource();
-    src.buffer = this.noiseBuf;
+    // the recorded wind when it has decoded, filtered noise until then
+    const windRec = this.loopBuf('windLoop');
+    src.buffer = windRec ?? this.noiseBuf;
     src.loop = true;
     const bp = c.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 380;
-    bp.Q.value = 0.6;
+    bp.type = windRec ? 'lowpass' : 'bandpass';
+    bp.frequency.value = windRec ? 1400 : 380;
+    bp.Q.value = windRec ? 0.5 : 0.6;
     this.windFilter = bp;
     const lfo = c.createOscillator();
     lfo.type = 'sine';
@@ -299,7 +346,8 @@ export class AudioBus {
     this.windLfo = lfo;
     this.lfoGain = lfoGain;
     const windGain = c.createGain();
-    windGain.gain.value = 0.16;
+    this.windScale = windRec ? CLIP_GAIN.wind : 1;
+    windGain.gain.value = 0.16 * this.windScale;
     src.connect(bp);
     bp.connect(windGain);
     windGain.connect(this.bed);
@@ -307,15 +355,35 @@ export class AudioBus {
     this.wind = src;
     this.windGain = windGain;
 
-    const osc = c.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = 46;
+    // Dread: a slowed, low-passed moan under everything when it has decoded;
+    // a low sine until then. setDread drives its level either way.
+    const dreadRec = this.loopBuf('dreadLoop');
     const og = c.createGain();
-    og.gain.value = 0.1;
-    osc.connect(og);
+    if (dreadRec) {
+      const d = c.createBufferSource();
+      d.buffer = dreadRec;
+      d.loop = true;
+      d.playbackRate.value = 0.5;
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 520;
+      this.droneScale = CLIP_GAIN.dread;
+      og.gain.value = 0.1 * this.droneScale;
+      d.connect(lp);
+      lp.connect(og);
+      d.start();
+      this.drone = d;
+    } else {
+      const osc = c.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 46;
+      this.droneScale = 1;
+      og.gain.value = 0.1;
+      osc.connect(og);
+      osc.start();
+      this.drone = osc;
+    }
     og.connect(this.bed);
-    osc.start();
-    this.drone = osc;
     this.droneGain = og;
     this.windIndoor = false;
     this.dread = -1;
@@ -403,7 +471,7 @@ export class AudioBus {
     // place. The street restores the full wind bed.
     if (this.windGain && this.ctx && this.windIndoor !== indoors) {
       this.windIndoor = indoors;
-      this.windGain.gain.setTargetAtTime(indoors ? 0.08 : 0.16, this.ctx.currentTime, 0.35);
+      this.windGain.gain.setTargetAtTime((indoors ? 0.08 : 0.16) * this.windScale, this.ctx.currentTime, 0.35);
     }
     if (!indoors) {
       if (this.roomOn || this.room) this.stopRoomTone();
@@ -422,7 +490,8 @@ export class AudioBus {
     const profile = ROOM_TONES[zone];
     if (!this.room) {
       const src = c.createBufferSource();
-      src.buffer = this.noiseBuf;
+      // the wind outside, heard through the walls, when it has decoded
+      src.buffer = this.loopBuf('windLoop') ?? this.noiseBuf;
       src.loop = true;
       src.playbackRate.value = profile.rate;
       const bq = c.createBiquadFilter();
@@ -443,7 +512,8 @@ export class AudioBus {
     this.roomFilter?.frequency.setTargetAtTime(profile.freq, c.currentTime, 0.35);
     this.roomFilter?.Q.setTargetAtTime(profile.q, c.currentTime, 0.35);
     this.room?.playbackRate.setTargetAtTime(profile.rate, c.currentTime, 0.35);
-    this.roomGain?.gain.setTargetAtTime(profile.gain, c.currentTime, 0.5);
+    const roomScale = this.room && this.room.buffer !== this.noiseBuf ? CLIP_GAIN.wind : 1;
+    this.roomGain?.gain.setTargetAtTime(profile.gain * roomScale, c.currentTime, 0.5);
   }
 
   /** Compatibility wrapper for the run-reset paths. */
@@ -528,6 +598,92 @@ export class AudioBus {
     };
     if (immediate) release();
     else src.onended = release;
+  }
+
+  /** The first take of a recorded loop, for a bed that loops it. */
+  private loopBuf(name: ClipName): AudioBuffer | null {
+    return this.clips.get(name)?.[0]?.buf ?? null;
+  }
+
+  /** Music on or off from the settings. */
+  setMusic(on: boolean): void {
+    this.musicOn = on;
+    if (!on) this.stopMusic(0.4);
+  }
+
+  /** Which theme the screen wants. Called every frame with the frame time:
+      'menu' loops the title theme, 'play' brings the game theme back every
+      few minutes of play, 'hold' (paused, level-up) keeps what is playing. */
+  music(scene: 'menu' | 'play' | 'hold', dt: number): void {
+    if (!this.ctx || !this.musicOn || !this.enabled || typeof Audio === 'undefined') return;
+    if (scene === 'menu') {
+      this.musicWait = MUSIC_FIRST;
+      if (this.musicName !== 'menu') this.startMusic('menu', true);
+      return;
+    }
+    if (scene === 'hold') return;
+    if (this.musicName === 'menu') this.stopMusic(1.5);
+    if (this.musicName === 'game') {
+      if (this.musicEl && this.musicEl.ended) this.stopMusic(0);
+      return;
+    }
+    this.musicWait -= dt;
+    if (this.musicWait <= 0) {
+      this.musicWait = MUSIC_GAP[0] + Math.random() * (MUSIC_GAP[1] - MUSIC_GAP[0]);
+      this.startMusic('game', false);
+    }
+  }
+
+  /** The music name now playing, for the audit and the frame harness. */
+  get musicPlaying(): MusicName | null {
+    return this.musicName;
+  }
+
+  private startMusic(name: MusicName, loop: boolean): void {
+    const c = this.ctx;
+    if (!c || !this.master) return;
+    this.stopMusic(0.6);
+    try {
+      const el = new Audio(MUSIC_URLS[name]);
+      el.loop = loop;
+      el.preload = 'auto';
+      // Through a gain node, because iOS ignores an element's own volume.
+      const node = c.createMediaElementSource(el);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, c.currentTime);
+      g.gain.setTargetAtTime(MUSIC_GAIN[name], c.currentTime, 0.8);
+      node.connect(g);
+      g.connect(this.master);
+      el.play().catch(() => { /* not allowed yet: the next tap retries */ this.musicName = null; });
+      this.musicEl = el;
+      this.musicNode = node;
+      this.musicGain = g;
+      this.musicName = name;
+    } catch {
+      this.musicName = null;
+    }
+  }
+
+  private stopMusic(fade: number): void {
+    const c = this.ctx;
+    const el = this.musicEl;
+    const g = this.musicGain;
+    const node = this.musicNode;
+    this.musicEl = null;
+    this.musicGain = null;
+    this.musicNode = null;
+    this.musicName = null;
+    if (!el) return;
+    const end = (): void => {
+      try { el.pause(); } catch { /* gone */ }
+      try { node?.disconnect(); } catch { /* gone */ }
+      try { g?.disconnect(); } catch { /* gone */ }
+    };
+    if (c && g && fade > 0) {
+      g.gain.cancelScheduledValues(c.currentTime);
+      g.gain.setTargetAtTime(0.0001, c.currentTime, fade / 3);
+      globalThis.setTimeout(end, fade * 1000 + 50);
+    } else end();
   }
 
   /** True once at least one take of this clip has decoded. */
@@ -704,9 +860,10 @@ export class AudioBus {
     } else {
       // a spent case ticks away from the shooter
       this.later(() => this.withGain(gain, () => {
+        if (this.clip('casing', pan * 1.4, CLIP_GAIN.casing, { rate: 1.8, jitter: 0.1 })) return;
         this.noise(0.016, 5200, 0.022, 'highpass', pan * 1.4);
         this.tone(2400, 0.012, 0.008, 'sine', 1600, pan * 1.4);
-      }), 70 + Math.random() * 80);
+      }), 160 + Math.random() * 120);
     }
     if (id === 'rifle' && !recorded) {
       // a short tail off the far side of the street
@@ -761,6 +918,7 @@ export class AudioBus {
     this.unlock();
     if (!this.ctx) return;
     const bus = this.directBus;
+    if (this.clip('bong', 0, CLIP_GAIN.bong, { bus })) return;
     this.tone(660, 0.18, 0.08, 'sine', 660, 0, bus);
     this.later(() => this.withGain(gain, () => this.tone(880, 0.26, 0.075, 'sine', 880, 0, bus)), 190);
     this.noise(0.18, 520, 0.03, 'lowpass', 0, 2, bus);
@@ -770,6 +928,10 @@ export class AudioBus {
   buy(gain = 1): void {
     this.unlock();
     if (!this.ctx) return;
+    if (this.clip('coins', 0, CLIP_GAIN.coins * 2, { jitter: 0.04 })) {
+      this.later(() => this.withGain(gain, () => { this.clip('gunGrab', 0, CLIP_GAIN.gunGrab, { jitter: 0.05 }); }), 140);
+      return;
+    }
     this.tone(1180, 0.06, 0.06, 'square', 900);
     this.tone(1560, 0.1, 0.05, 'triangle', 1200);
     this.later(() => this.withGain(gain, () => {
@@ -794,31 +956,39 @@ export class AudioBus {
     const lfoHz = 2.2 + v.weight * 1.4;
     if (!this.feedOn) {
       const src = c.createBufferSource();
-      src.buffer = this.noiseBuf;
+      // recorded chewing when it has decoded; the voice still sets its rate
+      const chew = this.loopBuf('feedLoop');
+      src.buffer = chew ?? this.noiseBuf;
       src.loop = true;
-      src.playbackRate.value = rate;
+      src.playbackRate.value = chew ? clamp(0.7 + v.state * 0.18, 0.6, 1.3) : rate;
       const filter = c.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.value = chewHz;
-      filter.Q.value = 1.15;
+      filter.type = chew ? 'lowpass' : 'bandpass';
+      filter.frequency.value = chew ? 3200 : chewHz;
+      filter.Q.value = chew ? 0.7 : 1.15;
       const wet = c.createGain();
       wet.gain.value = 0;
       const p = c.createStereoPanner();
       p.pan.value = clamp(pan, -1, 1);
-      // A slow chew pulses the wet noise instead of leaving a steady hiss.
-      const lfo = c.createOscillator();
-      lfo.type = 'sine';
-      lfo.frequency.value = lfoHz;
-      const depth = c.createGain();
-      depth.gain.value = level * 0.5;
-      lfo.connect(depth);
-      depth.connect(wet.gain);
       src.connect(filter);
       filter.connect(wet);
       wet.connect(p);
       p.connect(target);
       src.start();
-      lfo.start();
+      // A slow chew pulses the wet noise instead of leaving a steady hiss.
+      // The recorded chewing has its own rhythm and needs no pulse.
+      let lfo: OscillatorNode | null = null;
+      let depth: GainNode | null = null;
+      if (!chew) {
+        lfo = c.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = lfoHz;
+        depth = c.createGain();
+        depth.gain.value = level * 0.5;
+        lfo.connect(depth);
+        depth.connect(wet.gain);
+        lfo.start();
+      }
+      this.feedChew = !!chew;
       this.feedSrc = src;
       this.feedFilter = filter;
       this.feedGain = wet;
@@ -830,12 +1000,12 @@ export class AudioBus {
     } else if (kind && kind !== this.feedKind) {
       // Two meals at once: follow whichever eater owns the current tick.
       this.feedKind = kind;
-      if (this.feedSrc) this.feedSrc.playbackRate.value = rate;
-      if (this.feedFilter) this.feedFilter.frequency.value = chewHz;
+      if (this.feedSrc) this.feedSrc.playbackRate.value = this.feedChew ? clamp(0.7 + v.state * 0.18, 0.6, 1.3) : rate;
+      if (this.feedFilter && !this.feedChew) this.feedFilter.frequency.value = chewHz;
       if (this.feedLfo) this.feedLfo.frequency.value = lfoHz;
     }
     const t = c.currentTime;
-    this.feedGain?.gain.setTargetAtTime(level, t, 0.09);
+    this.feedGain?.gain.setTargetAtTime(level * (this.feedChew ? CLIP_GAIN.feedLoop : 1), t, 0.09);
     this.feedLfoGain?.gain.setTargetAtTime(level * 0.5, t, 0.09);
     this.feedPan?.pan.setTargetAtTime(clamp(pan, -1, 1), t, 0.08);
   }
@@ -881,6 +1051,7 @@ export class AudioBus {
   }
 
   bodyFall(pan = 0): void {
+    if (this.clip('fall', pan, CLIP_GAIN.fall, { jitter: 0.06 })) return;
     this.noise(0.19, 190, 0.17, 'lowpass', pan, 0.7);
     this.tone(58, 0.2, 0.11, 'sine', 34, pan);
     this.noise(0.07, 900, 0.05, 'bandpass', pan, 2);
@@ -890,6 +1061,7 @@ export class AudioBus {
   feed(pan = 0, kind?: EnemyKind, gain = 1): void {
     this.unlock();
     if (!this.ctx) return;
+    if (this.clip('eat', pan, CLIP_GAIN.eat * gain, { jitter: 0.08, rate: kind === 'brute' || kind === 'abomination' || kind === 'ballbag' ? 0.75 : 1 })) return;
     const v = voiceOf(kind);
     const small = v.weight <= 0.25;
     this.withGain(gain, () => {
@@ -906,11 +1078,13 @@ export class AudioBus {
     if (!this.ctx) return;
     this.duck(0.3);
     const g = clamp(strength, 0, 1);
+    if (this.clip('breath', 0, CLIP_GAIN.breath * (0.4 + 0.6 * g), { jitter: 0.04 })) return;
     this.noise(0.34, 760, 0.12 * g, 'bandpass', 0, 1.1);
     this.tone(168, 0.3, 0.07 * g, 'sawtooth', 104);
   }
 
   dry(): void {
+    if (this.clip('dryClick', 0, CLIP_GAIN.dryClick, { jitter: 0.05, maxDur: 0.25 })) return;
     this.tone(760, 0.04, 0.07, 'square', 420);
   }
 
@@ -945,6 +1119,7 @@ export class AudioBus {
         // shells pushed in one by one, then the pump racks
         for (let i = 0; i < 4; i++) {
           at(180 + i * 330, () => {
+            if (this.clip('shell', 0, CLIP_GAIN.shell, { jitter: 0.06 })) return;
             this.noise(0.04, 1700, 0.09, 'bandpass', 0, 2.4);
             this.tone(210, 0.03, 0.05, 'square', 170);
           });
@@ -987,11 +1162,18 @@ export class AudioBus {
   }
 
   hit(crit = false): void {
+    if (this.clip(crit ? 'crit' : 'punch', 0, crit ? CLIP_GAIN.crit : CLIP_GAIN.punch, { jitter: 0.07, maxDur: 0.4 })) return;
     this.noise(0.055, crit ? 1500 : 950, crit ? 0.2 : 0.12, 'bandpass', 0, 2.2);
     if (crit) this.tone(1200, 0.06, 0.06, 'sine', 700);
   }
 
   kill(kind?: EnemyKind, boss = false): void {
+    const dieName = kindClip('d', kind);
+    if (dieName && this.clip(dieName, 0, CLIP_GAIN.death, { jitter: 0.05 })) {
+      this.clip('splat', 0, CLIP_GAIN.splat * 0.6, { jitter: 0.08, maxDur: 0.5 });
+      if (boss) this.clip('boomSmall', 0, CLIP_GAIN.boomSmall, { rate: 0.6 });
+      return;
+    }
     const v = voiceOf(kind);
     const small = v.weight <= 0.25;
     const wet = v.wet >= 0.45;
@@ -1005,6 +1187,12 @@ export class AudioBus {
   }
 
   hurt(source?: EnemyKind): void {
+    // the survivor's own cry, under the claw or bite of whatever did it
+    if (this.clip('pain', 0, CLIP_GAIN.pain, { jitter: 0.05, priority: 1 })) {
+      const atk = kindClip('a', source);
+      if (atk) this.clip(atk, 0, CLIP_GAIN.attack * 0.7, { jitter: 0.06, maxDur: 0.45, priority: 1 });
+      return;
+    }
     const v = voiceOf(source);
     const dur = 0.22 + 0.13 * v.weight;
     this.tone(v.pitch * 1.3, dur, 0.12 + 0.08 * v.weight, 'sawtooth', v.pitch * 0.5);
@@ -1013,11 +1201,20 @@ export class AudioBus {
   }
 
   heal(gain = 1): void {
+    if (this.clip('leather', 0, CLIP_GAIN.leather * 2.5, { jitter: 0.05 })) {
+      this.later(() => this.withGain(gain, () => { this.clip('confirm', 0, CLIP_GAIN.confirm, { bus: 'ui' }); }), 120);
+      return;
+    }
     this.tone(520, 0.12, 0.1, 'sine', 780);
     this.later(() => this.withGain(gain, () => this.tone(780, 0.16, 0.09, 'sine', 1040)), 100);
   }
 
   pickup(kind?: PickupKind | 'weapon'): void {
+    const pick: ClipName = kind === 'weapon' ? 'gunGrab' : kind === 'medkit' ? 'leather'
+      : kind === 'grenades' ? 'latch' : kind === 'flare' ? 'cloth' : 'shell';
+    const pickGain = kind === 'weapon' ? CLIP_GAIN.gunGrab : kind === 'medkit' ? CLIP_GAIN.leather
+      : kind === 'grenades' ? CLIP_GAIN.latch : kind === 'flare' ? CLIP_GAIN.cloth : CLIP_GAIN.shell * 3;
+    if (this.clip(pick, 0, pickGain, { jitter: 0.05 })) return;
     if (kind === 'weapon') {
       this.tone(660, 0.07, 0.08, 'square', 900);
       this.tone(990, 0.1, 0.05, 'triangle', 1320);
@@ -1034,18 +1231,27 @@ export class AudioBus {
   }
 
   wave(): void {
+    if (this.clip('moan', 0, CLIP_GAIN.moan, { rate: 0.8 })) {
+      this.clip('howl', 0, CLIP_GAIN.howl * 0.5, { rate: 0.7, lp: 1200 });
+      return;
+    }
     this.tone(76, 0.7, 0.14, 'sawtooth', 52);
     this.tone(152, 0.6, 0.06, 'triangle', 110);
     this.noise(0.5, 240, 0.07, 'lowpass');
   }
 
   boom(pan = 0): void {
+    if (this.clip('boom', pan, CLIP_GAIN.boom, { jitter: 0.05, priority: 1 })) return;
     this.noise(0.55, 240, 0.42, 'lowpass', pan);
     this.tone(64, 0.5, 0.26, 'sine', 34, pan);
     this.noise(0.16, 3200, 0.12, 'highpass', pan);
   }
 
   smoke(pan = 0): void {
+    if (this.clip('boomSmall', pan, CLIP_GAIN.boomSmall * 0.18, { rate: 1.6, lp: 2400 })) {
+      this.clip('windLoop', pan, CLIP_GAIN.wind * 0.06, { rate: 1.8, maxDur: 1.2 });
+      return;
+    }
     this.noise(0.5, 2600, 0.14, 'highpass', pan);
   }
 
@@ -1058,6 +1264,10 @@ export class AudioBus {
       this.tone(3700, 0.04, 0.02, 'sine', 3100, pan * 1.2);
     }
     // the fuel lights a beat later: low and breathy, then a crackle
+    if (this.hasClip('fire')) {
+      this.later(() => { this.clip('fire', pan, CLIP_GAIN.fire * 1.4, {}); }, 70);
+      return;
+    }
     this.later(() => {
       this.noise(0.42, 520, 0.2, 'lowpass', pan);
       this.tone(78, 0.36, 0.12, 'sine', 46, pan);
@@ -1066,11 +1276,13 @@ export class AudioBus {
   }
 
   flare(pan = 0): void {
+    if (this.clip('fire', pan, CLIP_GAIN.fire, { rate: 1.3, maxDur: 0.9 })) return;
     this.noise(0.34, 1800, 0.12, 'highpass', pan);
     this.tone(220, 0.24, 0.05, 'sawtooth', 70, pan);
   }
 
   melee(pan = 0, heavy = false): void {
+    if (this.clip('swish', pan, CLIP_GAIN.swish * (heavy ? 1.2 : 1), { rate: heavy ? 0.72 : 1.1, jitter: 0.06 })) return;
     if (heavy) {
       // a nail bat: a slower, lower whoosh with more air in it
       this.noise(0.16, 900, 0.2, 'bandpass', pan, 1.2);
@@ -1082,18 +1294,24 @@ export class AudioBus {
   }
 
   scream(pan = 0, kind?: EnemyKind): void {
+    if (this.clip(kind === 'screamer' ? 'scream' : (kindClip('v', kind) ?? 'scream'), pan, CLIP_GAIN.scream, { jitter: 0.04, priority: 1 })) return;
     const high = kind === 'screamer';
     this.tone(high ? 760 : 620, 0.5, high ? 0.12 : 0.09, 'sawtooth', high ? 1900 : 1500, pan);
     this.tone(high ? 1120 : 940, 0.45, high ? 0.07 : 0.05, 'square', high ? 2200 : 1800, pan);
   }
 
   spit(pan = 0, kind?: EnemyKind): void {
+    if (this.clip(kind === 'spitter' ? 'spit' : (kindClip('a', kind) ?? 'spit'), pan, CLIP_GAIN.spit, { jitter: 0.06 })) return;
     this.noise(0.14, kind === 'spitter' ? 1700 : 1400, kind === 'spitter' ? 0.13 : 0.1, 'bandpass', pan, 3);
     if (kind === 'spitter') this.tone(310, 0.1, 0.04, 'sawtooth', 140, pan);
   }
 
   /** Acid glob lands on a survivor: a wet splat with a short sear. */
   acidGlob(pan = 0): void {
+    if (this.clip('slime', pan, CLIP_GAIN.slime * 1.6, { jitter: 0.06 })) {
+      this.clip('splat', pan, CLIP_GAIN.splat * 0.6, { maxDur: 0.4 });
+      return;
+    }
     this.noise(0.2, 460, 0.2, 'lowpass', pan, 0.9);
     this.tone(210, 0.18, 0.1, 'sawtooth', 84, pan);
     this.noise(0.16, 1650, 0.12, 'bandpass', pan, 2.8);
@@ -1102,6 +1320,7 @@ export class AudioBus {
 
   /** Acid glob hits a wall: a surface splash and corrosive hiss. */
   acidWall(pan = 0): void {
+    if (this.clip('slime', pan, CLIP_GAIN.slime * 2.6, { rate: 1.15, jitter: 0.06 })) return;
     this.noise(0.16, 780, 0.16, 'bandpass', pan, 2.2);
     this.noise(0.32, 2700, 0.1, 'highpass', pan);
     this.tone(170, 0.14, 0.07, 'triangle', 72, pan);
@@ -1110,6 +1329,7 @@ export class AudioBus {
 
   /** A toxic cloud burns a target: a soft repeating corrosive hiss. */
   acidCloud(pan = 0): void {
+    if (this.clip('bubble', pan, CLIP_GAIN.bubble, { jitter: 0.08 })) return;
     this.noise(0.28, 3000, 0.085, 'highpass', pan);
     this.noise(0.3, 1050, 0.075, 'bandpass', pan, 1.6);
     this.tone(150, 0.24, 0.04, 'sine', 112, pan);
@@ -1119,6 +1339,10 @@ export class AudioBus {
   lureBeep(pan = 0, gain = 1): void {
     this.unlock();
     if (!this.ctx) return;
+    if (this.clip('beep', pan, CLIP_GAIN.beep * clamp(gain, 0, 1), {})) {
+      this.later(() => { this.clip('beep', pan, CLIP_GAIN.beep * clamp(gain, 0, 1), { rate: 0.75 }); }, 90);
+      return;
+    }
     const g = clamp(gain, 0, 1);
     this.tone(1760, 0.07, 0.07 * g, 'square', 1700, pan);
     this.tone(1320, 0.07, 0.05 * g, 'square', 1280, pan);
@@ -1128,6 +1352,7 @@ export class AudioBus {
   ui(): void {
     this.unlock();
     if (!this.ctx) return;
+    if (this.clip('click', 0, CLIP_GAIN.click, { bus: this.directBus, jitter: 0.03 })) return;
     this.tone(880, 0.035, 0.05, 'square', 760, 0, this.directBus);
     this.noise(0.025, 1800, 0.025, 'highpass', 0, 1, this.directBus);
   }
@@ -1135,6 +1360,9 @@ export class AudioBus {
   /** A bite or claw that lands: each enemy kind keeps its own voice. */
   bite(kind: EnemyKind, pan = 0): void {
     if (kind === 'dog') this.clip('dogSnarl', pan, CLIP_GAIN.dogGrowl, { rate: 1.15, jitter: 0.06, maxDur: 0.4 });
+    const atk = kind === 'dog' ? null : kindClip('a', kind);
+    if (atk && this.clip(atk, pan, CLIP_GAIN.attack, { jitter: 0.06 })) return;
+    if (kind === 'dog' && this.hasClip('dogSnarl')) return;
     const v = voiceOf(kind);
     const small = v.weight <= 0.25;
     const dur = 0.06 + 0.05 * v.weight;
@@ -1149,6 +1377,11 @@ export class AudioBus {
   impact(material: ImpactMaterial, pan = 0): void {
     this.unlock();
     if (!this.ctx) return;
+    const matClip: ClipName = material === 'metal' ? 'hitMetal' : material === 'glass' ? 'hitGlass'
+      : material === 'wood' ? 'hitWood' : 'splat';
+    const matGain = material === 'metal' ? CLIP_GAIN.hitMetal : material === 'glass' ? CLIP_GAIN.hitGlass
+      : material === 'wood' ? CLIP_GAIN.hitWood : CLIP_GAIN.fleshHit;
+    if (this.clip(matClip, pan, matGain, { jitter: 0.08, maxDur: material === 'flesh' ? 0.45 : undefined })) return;
     if (material === 'metal') {
       this.noise(0.06, 2800, 0.12, 'bandpass', pan, 3);
       this.tone(1800, 0.12, 0.07, 'triangle', 1200, pan);
@@ -1170,6 +1403,10 @@ export class AudioBus {
 
   /** The boss calls the horde: a low horn under a wet, rising rumble. */
   summon(pan = 0): void {
+    if (this.clip('howl', pan, CLIP_GAIN.howl, { rate: 0.6, priority: 1 })) {
+      this.clip('vAbomination', pan, CLIP_GAIN.voice, { rate: 0.8 });
+      return;
+    }
     this.tone(48, 0.9, 0.12, 'sawtooth', 30, pan);
     this.tone(72, 0.7, 0.06, 'square', 54, pan);
     this.noise(0.6, 240, 0.08, 'lowpass', pan);
@@ -1177,11 +1414,13 @@ export class AudioBus {
 
   /** A quick sidestep: cloth and air, no impact. */
   dodge(pan = 0): void {
+    if (this.clip('swish', pan, CLIP_GAIN.dodge, { rate: 0.6, jitter: 0.05 })) return;
     this.noise(0.16, 900, 0.07, 'bandpass', pan, 2.4);
   }
 
   /** Torch switch on: a crisp rising click and a small hum. */
   flashOn(pan = 0): void {
+    if (this.clip('flashClick', pan, CLIP_GAIN.flash, { rate: 1.1 })) return;
     this.tone(1320, 0.035, 0.07, 'square', 1560, pan);
     this.noise(0.028, 3200, 0.05, 'highpass', pan);
     this.tone(220, 0.08, 0.03, 'triangle', 330, pan);
@@ -1189,6 +1428,7 @@ export class AudioBus {
 
   /** Torch switch off: a lower falling click. */
   flashOff(pan = 0): void {
+    if (this.clip('flashClick', pan, CLIP_GAIN.flash, { rate: 0.85 })) return;
     this.tone(760, 0.04, 0.065, 'square', 420, pan);
     this.noise(0.03, 1900, 0.05, 'highpass', pan);
     this.tone(300, 0.06, 0.03, 'triangle', 160, pan);
@@ -1196,23 +1436,31 @@ export class AudioBus {
 
   /** The magazine seats: a small metal click after the reload. */
   reloaded(): void {
+    if (this.clip('tick', 0, CLIP_GAIN.tick, {})) return;
     this.noise(0.04, 1800, 0.06, 'highpass', 0, 2);
     this.tone(520, 0.04, 0.04, 'square', 700);
   }
 
   /** A card is ready: a soft two-note chime, quieter than the pick itself. */
   levelReady(): void {
+    if (this.clip('ready', 0, CLIP_GAIN.ready, { bus: 'ui' })) return;
     this.tone(880, 0.12, 0.045, 'sine', 1320, 0, 'ui');
   }
 
   /** Coins from a kill; quiet, because it can fire often. */
   cash(pan = 0): void {
+    if (this.clip('coins', pan, CLIP_GAIN.coins, { jitter: 0.06, maxDur: 0.35 })) return;
     this.tone(1180, 0.05, 0.035, 'square', 1640, pan);
     this.tone(1760, 0.07, 0.022, 'sine', 2360, pan);
   }
 
   /** Heavy ground attacks: brute quake, ballbag wet sac slam, boss rupture. */
   slam(pan = 0, kind?: SlamKind): void {
+    if (this.clip('stomp', pan, CLIP_GAIN.stomp, { rate: kind === 'abomination' ? 0.6 : kind === 'ballbag' ? 0.75 : 0.9, priority: 1 })) {
+      this.clip('boomSmall', pan, CLIP_GAIN.boomSmall * (kind === 'abomination' ? 0.8 : 0.5), { rate: 0.6, lp: 900 });
+      if (kind === 'ballbag') this.clip('splat', pan, CLIP_GAIN.splat, { rate: 0.7 });
+      return;
+    }
     if (kind === 'ballbag') {
       this.noise(0.34, 170, 0.24, 'lowpass', pan);
       this.tone(50, 0.36, 0.18, 'sine', 26, pan);
@@ -1233,6 +1481,11 @@ export class AudioBus {
 
   /** A bloater's death burst: wet pressure pop, not a dry frag charge. */
   bloaterBurst(pan = 0): void {
+    if (this.clip('gore', pan, CLIP_GAIN.gore, { jitter: 0.05, priority: 1 })) {
+      this.clip('boomSmall', pan, CLIP_GAIN.boomSmall * 0.6, { rate: 0.8, lp: 1200 });
+      this.clip('splat', pan, CLIP_GAIN.splat, { rate: 0.8 });
+      return;
+    }
     this.noise(0.42, 190, 0.3, 'lowpass', pan, 0.8);
     this.noise(0.24, 560, 0.15, 'bandpass', pan, 2.6);
     this.tone(64, 0.46, 0.22, 'sine', 24, pan);
@@ -1241,6 +1494,10 @@ export class AudioBus {
 
   /** A fuel barrel blast: hollow metal tank thump with a shrapnel ring. */
   barrelBoom(pan = 0): void {
+    if (this.clip('boom', pan, CLIP_GAIN.boom, { rate: 0.88, priority: 1 })) {
+      this.clip('hitMetal', pan, CLIP_GAIN.hitMetal * 1.5, { rate: 0.7 });
+      return;
+    }
     this.noise(0.62, 200, 0.38, 'lowpass', pan, 0.9);
     this.tone(70, 0.48, 0.22, 'triangle', 32, pan);
     this.noise(0.2, 2200, 0.13, 'highpass', pan);
@@ -1248,6 +1505,10 @@ export class AudioBus {
   }
 
   gib(pan = 0, kind?: EnemyKind): void {
+    if (this.clip('gore', pan, CLIP_GAIN.gore, { jitter: 0.06, rate: kind === 'ballbag' ? 0.7 : 1 })) {
+      this.clip('splat', pan, CLIP_GAIN.splat, { jitter: 0.06 });
+      return;
+    }
     if (kind === 'ballbag') {
       this.noise(0.46, 170, 0.3, 'lowpass', pan, 0.75);
       this.tone(44, 0.5, 0.2, 'sine', 22, pan);
@@ -1261,7 +1522,8 @@ export class AudioBus {
     this.noise(0.2, 1800, 0.12, 'highpass', pan);
   }
 
-  growl(pan = 0, pitch = 1, bus: SoundBus = this.eventBus, gain = 1, voice?: EnemyVoiceProfile): void {
+  growl(pan = 0, pitch = 1, bus: SoundBus = this.eventBus, gain = 1, voice?: EnemyVoiceProfile, kind?: EnemyKind): void {
+    if (kind && this.groan(kind, 'wander', pitch, pan, bus, gain)) return;
     const formant = voice ? 420 * (voice.snarl / 520) : 420;
     const noiseGain = voice ? 0.04 + 0.035 * voice.weight : 0.055;
     this.withGain(gain, () => {
@@ -1272,6 +1534,7 @@ export class AudioBus {
 
   /** A victim rising: a long groan that bends upward, then a wet push. */
   turn(pan = 0): void {
+    if (this.clip('rise', pan, CLIP_GAIN.rise, { jitter: 0.05 })) return;
     this.tone(88, 0.55, 0.12, 'sawtooth', 180, pan);
     this.noise(0.4, 520, 0.08, 'bandpass', pan, 1.6);
   }
@@ -1279,6 +1542,7 @@ export class AudioBus {
   /** A crate lid or a steel medkit latch. */
   crate(pan = 0, kind?: PickupKind, gain = 1): void {
     const metal = kind === 'medkit' || kind === 'grenades';
+    if (this.clip(metal ? 'latch' : 'creak', pan, (metal ? CLIP_GAIN.latch : CLIP_GAIN.creak) * clamp(gain, 0.04, 1), { jitter: 0.05 })) return;
     this.withGain(gain, () => {
       this.noise(0.12, metal ? 900 : 420, 0.1, 'bandpass', pan, 1.5);
       this.tone(metal ? 260 : 150, 0.1, 0.05, 'triangle', metal ? 180 : 90, pan);
@@ -1289,7 +1553,7 @@ export class AudioBus {
   /** A weapon coming off the shoulder: cloth, a strap and a metal click. */
   switchWeapon(pan = 0): void {
     if (this.clip('cloth', pan, CLIP_GAIN.cloth, { jitter: 0.06, maxDur: 0.32 })) {
-      this.tone(330, 0.04, 0.03, 'square', 220, pan);
+      this.later(() => { this.clip('tick', pan, CLIP_GAIN.tick, { rate: 0.8 }); }, 120);
       return;
     }
     this.noise(0.07, 720, 0.06, 'bandpass', pan, 1.6);
@@ -1351,15 +1615,19 @@ export class AudioBus {
       const lvl = name === 'dogBark' ? CLIP_GAIN.dogBark : CLIP_GAIN.dogGrowl;
       return this.clip(name, pan, lvl * gain, { bus, jitter: 0.07, rate: name === 'dogBark' ? 1 : 0.95 + 0.1 * pitch });
     }
-    const rate = groanRate(voiceOf(kind).state) * Math.pow(pitch, 0.25);
+    // every kind has its own recorded voice; the state only bends it a little
+    const name = kindClip('v', kind);
+    if (!name) return false;
+    const rate = Math.pow(pitch, 0.2) * (kind === 'baby' ? 0.9 : 1);
     // a long groan from far away is cut short so a horde does not smear
-    return this.clip('zombie', pan, CLIP_GAIN.groan * gain, {
+    return this.clip(name, pan, CLIP_GAIN.voice * VOICE_LEVEL[kind] * gain, {
       bus, rate, jitter: 0.05, maxDur: gain < 0.35 ? 0.7 : undefined
     });
   }
 
   /** The run is over after the last survivor falls: a low final tone. */
   over(): void {
+    if (this.clip('moan', 0, CLIP_GAIN.moan * 1.5, { rate: 0.7, priority: 1 })) return;
     this.tone(72, 1.3, 0.11, 'sine', 28);
     this.tone(36, 1.4, 0.06, 'triangle', 22);
   }
@@ -1455,6 +1723,7 @@ export class AudioBus {
         case 'scream': if (e.t === 'scream') this.scream(pan, e.kind); break;
         case 'growl':
           if (e.t === 'snarl') {
+            if (this.groan(e.kind ?? 'shambler', 'detect', 1.15, pan, this.eventBus, gain)) break;
             const v = voiceOf(e.kind);
             this.growl(pan, e.kind ? 1.15 * v.state : 1.35, this.eventBus, gain, v);
           }
@@ -1501,6 +1770,7 @@ export class AudioBus {
   }
 
   levelUp(): void {
+    if (this.clip('levelUp', 0, CLIP_GAIN.levelUp, { bus: 'ui' })) return;
     const notes = [392, 523, 659, 784];
     notes.forEach((n, i) => {
       this.later(() => this.tone(n, 0.22, 0.08, 'triangle', undefined, 0, 'ui'), i * 90);
@@ -1508,6 +1778,7 @@ export class AudioBus {
   }
 
   death(): void {
+    if (this.clip('die', 0, CLIP_GAIN.playerDeath, { priority: 1 })) return;
     this.tone(150, 1.2, 0.16, 'sawtooth', 42);
     this.noise(0.9, 380, 0.14, 'lowpass');
   }
@@ -1516,6 +1787,7 @@ export class AudioBus {
     const c = this.ctx;
     if (!c) return;
     this.duck(0.35);
+    if (this.clip('heart', 0, CLIP_GAIN.heart * clamp(strength, 0.2, 1), { bus: 'sfx', rate: 0.95 + 0.15 * clamp(strength, 0, 1), priority: 1 })) return;
     this.tone(52, 0.11, 0.13 * strength, 'sine', 34, 0, 'sfx');
     this.later(() => this.tone(44, 0.13, 0.09 * strength, 'sine', 30, 0, 'sfx'), 130);
   }
@@ -1526,7 +1798,7 @@ export class AudioBus {
     const v = clamp(level, 0, 1);
     if (Math.abs(v - this.dread) < 0.02) return;
     this.dread = v;
-    this.droneGain.gain.setTargetAtTime(0.08 + v * 0.1, this.ctx.currentTime, 1.2);
+    this.droneGain.gain.setTargetAtTime((0.08 + v * 0.1) * this.droneScale, this.ctx.currentTime, 1.2);
   }
 }
 

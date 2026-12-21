@@ -190,6 +190,38 @@ handles.
   stacked on top, that a burst keeps one tail, that reloads fit the reload
   time, and that a brute groans lower than a shambler.
 
+## Every sound recorded, and music (2026-12-21, evening)
+
+- Each kind of zombie has its own recorded voice, death and attack (93 clip
+  groups in all, 207 clips): shamblers moan, runners yell, brutes and the
+  abomination roar, the spitter gurgles, the stalker breathes like a ghost,
+  the ballbag behemoth rumbles, skitters chitter, babies coo. The six clips of
+  the first pass (one voice pitched per kind) are gone.
+- Everything that was still synthesized now plays a recording: bullet hits by
+  material, punches and crits, kills, gore, bloater bursts, grenades, barrels,
+  slams, smoke, flares, molotov fire, knife and bat swings, dodges, screams,
+  spit and acid, the survivor's cries and death, heartbeat and breathing,
+  pickups, medkits, cash, the shop, menu clicks, the lift, the lure beep, the
+  flashlight, level-up, the night's start, the end of a run, the chewing loop,
+  shell casings and shotgun shells, and the wind, room and dread beds.
+- Music: the title screen loops "Chill Main Menu music" (HaelDB); in a run,
+  "Zombies' March" (yd) comes back once after 50 s and then every 150-240 s of
+  play, quieter, and the clock waits while paused. A Music on/off row is under
+  Calibrate. The themes stream through an audio element and a gain node (iOS
+  ignores an element's own volume), so they cost no decoded memory.
+- Sizes: dist/index.html is 3.26 MB (was 0.86 MB): about 1.1 MB of clips and
+  0.9 MB of music, base64 in the page. The clips decode in about 0.1 s on the
+  audit machine; they take about 30 MB of memory once decoded.
+- The synthesized sounds remain only as the fallback for the moment before the
+  clips decode. The audio gate now sweeps every event, direct cue, AI state of
+  every kind and the beds on fresh buses with test buffers loaded, fails if any
+  recording is never played or any cue still builds an oscillator, and checks
+  that no two kinds share a voice.
+- Levels were measured in Chrome against the synthesized cue each one replaced
+  (loudest 50 ms); each kind's voice has its own level (`VOICE_LEVEL`).
+- Credits: `src/sfx/CREDITS.md` and a line at the end of the field manual
+  (Michel Baradari's packs are CC BY 3.0 and need the credit).
+
 ## Checks
 
 Every `npm test` gate passes, including `feeding` (re-pinned to the new rooms)
