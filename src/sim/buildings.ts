@@ -15,6 +15,11 @@ import { PLAYER_R } from './config';
 import { clearFloorLampSpot } from './lampSpot';
 import { CEILING_LAMP, markTouchesArea, propOverlapsRect, relocatePropClearOfFlights } from './propFootprint';
 import { doorwayLane, placeRoomLabel, type LabelBlocker } from './labels';
+
+/** The four grid neighbours, in the order every flood fill here walks them.
+    A fresh array of pairs per cell was most of the cold town build. */
+const N4X = [1, -1, 0, 0] as const;
+const N4Y = [0, 0, 1, -1] as const;
 import type {
   Lamp, PropKind, RectKind, WallMark, WorldCircle, WorldLabel, WorldProp, WorldRect
 } from './types';
@@ -718,10 +723,22 @@ export function carveBuildingInteriors(
     // Wall faces do not move while a room is furnished. Cache them per room
     // and side: the old loop scanned every wall in the world for every piece.
     const wallFaceCache = new Map<string, number>();
+    // A room object keeps its own four faces: building the text key for every
+    // tentative piece was most of this lookup. A room seen for the first time
+    // still goes through the text key, so two room objects with the same
+    // rectangle share one answer exactly as before.
+    const roomFaces = new WeakMap<Room, Partial<Record<'n' | 's' | 'w' | 'e', number>>>();
     const wallFace = (room: Room, side: 'n' | 's' | 'w' | 'e'): number => {
+      let faces = roomFaces.get(room);
+      const quick = faces?.[side];
+      if (quick !== undefined) return quick;
+      if (!faces) roomFaces.set(room, (faces = {}));
       const cacheKey = `${room.x},${room.y},${room.w},${room.h}:${side}`;
       const cached = wallFaceCache.get(cacheKey);
-      if (cached !== undefined) return cached;
+      if (cached !== undefined) {
+        faces[side] = cached;
+        return cached;
+      }
       let face = side === 'w' ? room.x : side === 'e' ? room.x + room.w
         : side === 'n' ? room.y : room.y + room.h;
       for (const q of world.rects) {
@@ -737,6 +754,7 @@ export function carveBuildingInteriors(
         }
       }
       wallFaceCache.set(cacheKey, face);
+      faces[side] = face;
       return face;
     };
     const putAgainst = (
@@ -1061,7 +1079,9 @@ export function carveBuildingInteriors(
           const idx = queue[head++];
           const cx = idx % cols;
           const cy = (idx / cols) | 0;
-          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          for (let k = 0; k < 4; k++) {
+            const dx = N4X[k];
+            const dy = N4Y[k];
             const nx = cx + dx;
             const ny = cy + dy;
             if (!free(nx, ny)) continue;
@@ -1106,7 +1126,9 @@ export function carveBuildingInteriors(
               size++;
               const px = cell % cols;
               const py = (cell / cols) | 0;
-              for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+              for (let k = 0; k < 4; k++) {
+                const dx = N4X[k];
+                const dy = N4Y[k];
                 const nx2 = px + dx;
                 const ny2 = py + dy;
                 if (!free(nx2, ny2)) continue;
@@ -1333,7 +1355,9 @@ export function carveBuildingInteriors(
           const idx = pQueue[pHead++];
           const cx = idx % pCols;
           const cy = (idx / pCols) | 0;
-          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          for (let k = 0; k < 4; k++) {
+            const dx = N4X[k];
+            const dy = N4Y[k];
             const nx = cx + dx;
             const ny = cy + dy;
             if (!pFree(nx, ny)) continue;
@@ -1429,6 +1453,11 @@ export function carveBuildingInteriors(
       });
 
       /* ---------- what the horde left ---------- */
+      // Walls that a 10px body anywhere in this room could touch; every spot
+      // below lies within the room grown by its pad plus a few pixels.
+      const spotWalls = world.rects.filter((q) => q.kind === 'wall' &&
+        q.x < room.x + room.w + 64 && q.x + q.w > room.x - 64 &&
+        q.y < room.y + room.h + 64 && q.y + q.h > room.y - 64);
       const freeSpot = (pad: number): { x: number; y: number } | null => {
         for (let i = 0; i < 24; i++) {
           const x = room.x + pad + rand() * Math.max(4, room.w - pad * 2);
@@ -1436,7 +1465,7 @@ export function carveBuildingInteriors(
           if (placed.some((q) => inside(q, x, y, 6))) continue;
           if (lanes.some((l) => inside(l, x, y, 8))) continue;
           // a body must lie on the floor, not half inside a wall
-          if (world.rects.some((q) => q.kind === 'wall' && circleRect(x, y, 10, q.x, q.y, q.w, q.h))) continue;
+          if (spotWalls.some((q) => circleRect(x, y, 10, q.x, q.y, q.w, q.h))) continue;
           return { x, y };
         }
         return null;
@@ -1580,7 +1609,9 @@ export function carveBuildingInteriors(
         const idx = queue[head++];
         const cx = idx % cols;
         const cy = (idx / cols) | 0;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        for (let k = 0; k < 4; k++) {
+          const dx = N4X[k];
+          const dy = N4Y[k];
           const nx = cx + dx;
           const ny = cy + dy;
           if (!free(nx, ny)) continue;

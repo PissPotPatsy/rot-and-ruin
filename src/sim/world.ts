@@ -980,10 +980,31 @@ export function genWorld(seed: number): World {
 
   /* ---- tiny street junk (cosmetic) ---- */
   const kinds: WorldProp['kind'][] = ['trash', 'puddle', 'sign', 'hydrant'];
+  // The rects do not change while the junk is strewn: bucket them once so each
+  // spot tests only the rects around it instead of the whole town.
+  const JB = 256;
+  const jCols = Math.ceil(WORLD_W / JB) + 1;
+  const jBuckets = new Map<number, WorldRect[]>();
+  for (const q of rects) {
+    const c0 = Math.max(0, Math.floor((q.x - 8) / JB)), c1 = Math.max(0, Math.floor((q.x + q.w + 8) / JB));
+    const r0 = Math.max(0, Math.floor((q.y - 8) / JB)), r1 = Math.max(0, Math.floor((q.y + q.h + 8) / JB));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const k = r * jCols + c;
+        let list = jBuckets.get(k);
+        if (!list) jBuckets.set(k, (list = []));
+        list.push(q);
+      }
+    }
+  }
+  const junkHits = (x: number, y: number): boolean => {
+    const list = jBuckets.get(Math.floor(y / JB) * jCols + Math.floor(x / JB));
+    return !!list && list.some((q) => circleRect(x, y, 6, q.x, q.y, q.w, q.h));
+  };
   for (let i = 0; i < 420; i++) {
     const x = 60 + rand() * (WORLD_W - 120);
     const y = 60 + rand() * (WORLD_H - 120);
-    if (rects.some((q) => circleRect(x, y, 6, q.x, q.y, q.w, q.h))) continue;
+    if (junkHits(x, y)) continue;
     props.push({ x, y, kind: kinds[Math.floor(rand() * kinds.length)], seed: rand() });
   }
 
@@ -1420,7 +1441,24 @@ export function resolveCircleIn(
     previous = i;
     ordered.push(i);
   }
-  if (!sorted) ordered.sort((a, b) => a - b);
+  // The lists are short (tens of ids): an in-place insertion sort gives the
+  // same ascending order without the work array Array.sort allocates per call.
+  if (!sorted) {
+    for (let k = 1; k < ordered.length; k++) {
+      const v = ordered[k];
+      let m = k - 1;
+      while (m >= 0 && ordered[m] > v) {
+        ordered[m + 1] = ordered[m];
+        m--;
+      }
+      ordered[m + 1] = v;
+    }
+  }
+  // Work on locals and write the body back once: a double stored to an object
+  // field can box a fresh number, and the loop below moves a body many times.
+  let ex = e.x;
+  let ey = e.y;
+  const er = e.r;
   for (let pass = 0; pass < 2; pass++) {
     for (const i of ordered) {
       if (i < nr) {
@@ -1432,8 +1470,8 @@ export function resolveCircleIn(
           const cy = q.y + q.h / 2;
           const hw = q.rw! / 2;
           const hh = q.rh! / 2;
-          const wx = e.x - cx;
-          const wy = e.y - cy;
+          const wx = ex - cx;
+          const wy = ey - cy;
           let lx = wx * c + wy * s;
           let ly = -wx * s + wy * c;
           const nx = clamp(lx, -hw, hw);
@@ -1441,11 +1479,11 @@ export function resolveCircleIn(
           const dx = lx - nx;
           const dy = ly - ny;
           const d2 = dx * dx + dy * dy;
-          if (d2 >= e.r * e.r) continue;
+          if (d2 >= er * er) continue;
           if (d2 > 0.0001) {
             const d = Math.sqrt(d2);
-            lx += (dx / d) * (e.r - d);
-            ly += (dy / d) * (e.r - d);
+            lx += (dx / d) * (er - d);
+            ly += (dy / d) * (er - d);
           } else {
             // centre is inside the turned rect: exit through its nearest face
             const left = lx + hw;
@@ -1453,52 +1491,54 @@ export function resolveCircleIn(
             const top = ly + hh;
             const bottom = hh - ly;
             const m = Math.min(left, right, top, bottom);
-            if (m === left) lx = -hw - e.r;
-            else if (m === right) lx = hw + e.r;
-            else if (m === top) ly = -hh - e.r;
-            else ly = hh + e.r;
+            if (m === left) lx = -hw - er;
+            else if (m === right) lx = hw + er;
+            else if (m === top) ly = -hh - er;
+            else ly = hh + er;
           }
-          e.x = cx + lx * c - ly * s;
-          e.y = cy + lx * s + ly * c;
+          ex = cx + lx * c - ly * s;
+          ey = cy + lx * s + ly * c;
           continue;
         }
-        const nx = clamp(e.x, q.x, q.x + q.w);
-        const ny = clamp(e.y, q.y, q.y + q.h);
-        const dx = e.x - nx;
-        const dy = e.y - ny;
+        const nx = clamp(ex, q.x, q.x + q.w);
+        const ny = clamp(ey, q.y, q.y + q.h);
+        const dx = ex - nx;
+        const dy = ey - ny;
         const d2 = dx * dx + dy * dy;
-        if (d2 >= e.r * e.r) continue;
+        if (d2 >= er * er) continue;
         if (d2 > 0.0001) {
           const d = Math.sqrt(d2);
-          e.x += (dx / d) * (e.r - d);
-          e.y += (dy / d) * (e.r - d);
+          ex += (dx / d) * (er - d);
+          ey += (dy / d) * (er - d);
         } else {
           // centre is inside the rect: exit through the nearest face
-          const left = e.x - q.x;
-          const right = q.x + q.w - e.x;
-          const top = e.y - q.y;
-          const bottom = q.y + q.h - e.y;
+          const left = ex - q.x;
+          const right = q.x + q.w - ex;
+          const top = ey - q.y;
+          const bottom = q.y + q.h - ey;
           const m = Math.min(left, right, top, bottom);
-          if (m === left) e.x = q.x - e.r;
-          else if (m === right) e.x = q.x + q.w + e.r;
-          else if (m === top) e.y = q.y - e.r;
-          else e.y = q.y + q.h + e.r;
+          if (m === left) ex = q.x - er;
+          else if (m === right) ex = q.x + q.w + er;
+          else if (m === top) ey = q.y - er;
+          else ey = q.y + q.h + er;
         }
       } else {
         const c = world.circles[i - nr];
-        const dx = e.x - c.x;
-        const dy = e.y - c.y;
+        const dx = ex - c.x;
+        const dy = ey - c.y;
         const d = Math.hypot(dx, dy);
-        const min = c.r + e.r;
+        const min = c.r + er;
         if (d < min) {
           const nx = d > 0.001 ? dx / d : 1;
           const ny = d > 0.001 ? dy / d : 0;
-          e.x = c.x + nx * min;
-          e.y = c.y + ny * min;
+          ex = c.x + nx * min;
+          ey = c.y + ny * min;
         }
       }
     }
   }
+  e.x = ex;
+  e.y = ey;
 }
 
 /* ============================================================
@@ -1679,21 +1719,59 @@ export function flowDir(world: World, flow: Uint8Array, x: number, y: number): {
 /** Driveways and side lots, appended after everything else is placed. */
 function addParking(rects: WorldRect[], rand: () => number): void {
   const COLORS = ['#56616b', '#6b5344', '#445a4c', '#5a4a60', '#6a6553', '#4c4048', '#6e3f3a', '#3d4f63'];
-  const solid = (x: number, y: number, w: number, h: number, self: WorldRect): boolean =>
-    rects.some((q) => q !== self && (!q.pass || q.kind === 'parking' || q.kind === 'path' || q.kind === 'building' || q.kind === 'plaza') &&
-      x < q.x + q.w && x + w > q.x && y < q.y + q.h && y + h > q.y);
-  // the strip may come up to the kerb but never onto the carriageway
-  const hitsRoad = (x: number, y: number, w: number, h: number): boolean =>
-    DRIVABLE.some((r) => {
-      const pts = r.closed ? [...r.points, r.points[0]] : r.points;
-      for (let i = 0; i < pts.length - 1; i++) {
-        if (segRectGap(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, x, y, w, h) < r.w / 2 + 2) return true;
+  const blocks = (q: WorldRect): boolean =>
+    !q.pass || q.kind === 'parking' || q.kind === 'path' || q.kind === 'building' || q.kind === 'plaza';
+  // Every strip and car for a building lies within REACH of it, so only the
+  // rects near that building can block one. `near` holds them, gathered once
+  // per building; anything pushed since (this building's own strip and cars)
+  // is checked directly. The old test scanned the whole town every 8 px of
+  // every strip. Same answer: a rect that misses the region misses the strip.
+  const REACH = 330;
+  let near: WorldRect[] = [];
+  let nearFrom = 0;
+  const gatherNear = (b: WorldRect): void => {
+    near = rects.filter((q) => blocks(q) &&
+      q.x < b.x + b.w + REACH && q.x + q.w > b.x - REACH &&
+      q.y < b.y + b.h + REACH && q.y + q.h > b.y - REACH);
+    nearFrom = rects.length;
+  };
+  const solid = (x: number, y: number, w: number, h: number, self: WorldRect): boolean => {
+    for (const q of near) {
+      if (q !== self && x < q.x + q.w && x + w > q.x && y < q.y + q.h && y + h > q.y) return true;
+    }
+    for (let i = nearFrom; i < rects.length; i++) {
+      const q = rects[i];
+      if (q !== self && blocks(q) && x < q.x + q.w && x + w > q.x && y < q.y + q.h && y + h > q.y) return true;
+    }
+    return false;
+  };
+  // the strip may come up to the kerb but never onto the carriageway. Each
+  // road segment is tested only when its box, grown by the road's half width,
+  // reaches the strip: a segment farther away cannot be under that distance.
+  const roadSegs = DRIVABLE.map((r) => {
+    const pts = r.closed ? [...r.points, r.points[0]] : r.points;
+    const lim = r.w / 2 + 2;
+    const segs: { ax: number; ay: number; bx: number; by: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const ax = pts[i].x, ay = pts[i].y, bx = pts[i + 1].x, by = pts[i + 1].y;
+      segs.push({ ax, ay, bx, by,
+        x0: Math.min(ax, bx) - lim, y0: Math.min(ay, by) - lim, x1: Math.max(ax, bx) + lim, y1: Math.max(ay, by) + lim });
+    }
+    return { lim, segs };
+  });
+  const hitsRoad = (x: number, y: number, w: number, h: number): boolean => {
+    for (const r of roadSegs) {
+      for (const g of r.segs) {
+        if (g.x1 < x || g.x0 > x + w || g.y1 < y || g.y0 > y + h) continue;
+        if (segRectGap(g.ax, g.ay, g.bx, g.by, x, y, w, h) < r.lim) return true;
       }
-      return false;
-    });
+    }
+    return false;
+  };
   const reachesRoad = (x: number, y: number): boolean => onRoad(DRIVABLE, x, y, 16);
   const buildings = rects.filter((b) => b.kind === 'building' && b.interior && !b.angle);
   for (const b of buildings) {
+    gatherNear(b);
     const house = b.use === 'house';
     const side = b.doorSide ?? 0;
     // a driveway is a car wide; a business lot holds two or three cars side by side
@@ -1760,7 +1838,9 @@ function segRectGap(ax: number, ay: number, bx: number, by: number, x: number, y
   }
   let best = Math.min(segDist(ax, ay, x, y, x + w, y), segDist(ax, ay, x + w, y, x + w, y + h), segDist(ax, ay, x, y + h, x + w, y + h), segDist(ax, ay, x, y, x, y + h),
     segDist(bx, by, x, y, x + w, y), segDist(bx, by, x + w, y, x + w, y + h), segDist(bx, by, x, y + h, x + w, y + h), segDist(bx, by, x, y, x, y + h));
-  for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) best = Math.min(best, segDist(px, py, ax, ay, bx, by));
+  // the rectangle's corners against the segment, without a fresh array per call
+  best = Math.min(best, segDist(x, y, ax, ay, bx, by), segDist(x + w, y, ax, ay, bx, by),
+    segDist(x, y + h, ax, ay, bx, by), segDist(x + w, y + h, ax, ay, bx, by));
   return best;
 }
 

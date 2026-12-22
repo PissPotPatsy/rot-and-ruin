@@ -1,4 +1,4 @@
-import { circleHitsFrame, clampInside, insideRect, localSize, trigOf, type FrameRect } from './geom';
+import { circleHitsFrame, clampInside, cornersOf, insideRect, isRotated, localSize, trigOf, type FrameRect } from './geom';
 import type { World, WorldRect } from './types';
 
 /** One furniture taxonomy for the simulation, the renderer checks and the
@@ -90,14 +90,40 @@ export function clearFloorSpot(
   world: World, room: FrameRect, x: number, y: number, margin = 12, radius = 6
 ): ClearFloorSpot {
   const base = clampInside(room, x, y, margin);
+  // Every point tested below is clamped inside the room frame, so only solids
+  // whose bounds reach the room (grown by the radius) can touch one. Gather
+  // them once; the old test scanned every rect and tree in the town per point.
+  const corners = cornersOf(room);
+  let rx0 = Infinity, ry0 = Infinity, rx1 = -Infinity, ry1 = -Infinity;
+  for (const k of corners) {
+    rx0 = Math.min(rx0, k.x); ry0 = Math.min(ry0, k.y);
+    rx1 = Math.max(rx1, k.x); ry1 = Math.max(ry1, k.y);
+  }
+  // a room narrower than twice the margin clamps a point up to `margin` past its edge
+  const g = radius + margin + 2;
+  rx0 -= g; ry0 -= g; rx1 += g; ry1 += g;
+  const nearRects: WorldRect[] = [];
+  for (const q of world.rects) {
+    if (q.pass) continue;
+    let qx0 = q.x, qy0 = q.y, qx1 = q.x + q.w, qy1 = q.y + q.h;
+    if (isRotated(q)) {
+      qx0 = Infinity; qy0 = Infinity; qx1 = -Infinity; qy1 = -Infinity;
+      for (const k of cornersOf(q)) {
+        qx0 = Math.min(qx0, k.x); qy0 = Math.min(qy0, k.y);
+        qx1 = Math.max(qx1, k.x); qy1 = Math.max(qy1, k.y);
+      }
+    }
+    if (qx1 < rx0 || qx0 > rx1 || qy1 < ry0 || qy0 > ry1) continue;
+    nearRects.push(q);
+  }
+  const nearCircles = world.circles.filter((c) => c.kind !== 'bush' &&
+    c.x + c.r > rx0 && c.x - c.r < rx1 && c.y + c.r > ry0 && c.y - c.r < ry1);
   const solid = (px: number, py: number): boolean => {
     if (px < radius || py < radius || px > world.w - radius || py > world.h - radius) return true;
-    for (const q of world.rects) {
-      if (q.pass) continue;
+    for (const q of nearRects) {
       if (circleHitsFrame(q, px, py, radius)) return true;
     }
-    for (const c of world.circles) {
-      if (c.kind === 'bush') continue;
+    for (const c of nearCircles) {
       if (Math.hypot(px - c.x, py - c.y) < c.r + radius) return true;
     }
     return false;

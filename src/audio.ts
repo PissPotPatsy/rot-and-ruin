@@ -148,6 +148,9 @@ const VOICE_LEVEL: Record<EnemyKind, number> = {
   bloater: 1, stalker: 1.15, ballbag: 0.58, skitter: 1.7, baby: 0.9, abomination: 0.61
 };
 
+/** Seconds within which a second start of the same clip group is dropped. */
+export const CLIP_MIN_GAP = 0.03;
+
 /** The music's own level under the master volume. */
 export const MUSIC_GAIN = { menu: 0.42, game: 0.3 } as const;
 /** First in-game theme after this many seconds of play, then every gap. */
@@ -231,6 +234,8 @@ export class AudioBus {
   /** decoded recordings by name; empty until the first tap has decoded them */
   private readonly clips = new Map<ClipName, Clip[]>();
   private clipsLoading = false;
+  /** when each clip group last started, so a crowd cannot stack one sound */
+  private readonly clipAt = new Map<ClipName, number>();
   /** the last voice for each choke key, so a burst keeps only one tail */
   private readonly chokes = new Map<string, { src: AudioBufferSourceNode; g: GainNode }>();
   private musicOn = true;
@@ -273,7 +278,15 @@ export class AudioBus {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
       try {
-        this.ctx = new AC();
+        // Every recording is cut at 32 kHz, so a 32 kHz context loses nothing
+        // and mixes a third fewer samples than a 48 kHz one: less work for the
+        // audio thread and a third less memory for the decoded clips. A browser
+        // that refuses the rate gets its own default.
+        try {
+          this.ctx = new AC({ sampleRate: 32000, latencyHint: 'interactive' });
+        } catch {
+          this.ctx = new AC();
+        }
         this.master = this.ctx.createGain();
         this.master.gain.value = this.enabled ? 0.5 * this.volume : 0;
         this.master.connect(this.ctx.destination);
@@ -733,6 +746,14 @@ export class AudioBus {
     if (!c || !list || !list.length) return false;
     const target = this.busNode(o.bus ?? this.eventBus);
     if (!target) return false;
+    // The same recording twice inside 30 ms is one sound to the ear: ten bullet
+    // hits in one frame of a horde fight cost ten voices for nothing. A choked
+    // voice (a gun) is already one per shooter and is never thinned.
+    if (!o.choke) {
+      const last = this.clipAt.get(name);
+      if (last !== undefined && c.currentTime - last < CLIP_MIN_GAP && c.currentTime >= last) return true;
+      this.clipAt.set(name, c.currentTime);
+    }
     const take = list[Math.floor(Math.random() * list.length) % list.length];
     const rate = Math.max(0.25, (o.rate ?? 1) * (1 + (o.jitter ?? 0) * (Math.random() * 2 - 1)));
     const full = (take.buf.duration - take.lead) / rate;
@@ -759,10 +780,15 @@ export class AudioBus {
       g.connect(f);
       head = f;
     }
-    const p = c.createStereoPanner();
-    p.pan.value = clamp(pan, -1, 1);
-    head.connect(p);
-    p.connect(target);
+    // a centred voice (the survivor's own gun, feet and hands) needs no panner
+    if (Math.abs(pan) < 0.02) {
+      head.connect(target);
+    } else {
+      const p = c.createStereoPanner();
+      p.pan.value = clamp(pan, -1, 1);
+      head.connect(p);
+      p.connect(target);
+    }
     if (o.choke) {
       const prev = this.chokes.get(o.choke);
       if (prev) {

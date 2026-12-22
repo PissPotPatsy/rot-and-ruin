@@ -26,6 +26,22 @@ const MAX_PIXELS = 2600000;
 /** Supersampling ceiling on touch screens; see resize(). */
 export const PHONE_DPR = 1.5;
 const DENSE_HORDE = 55;
+
+/* A town never changes after it is built: its buildings and its walk-in
+   interiors are listed once, in town order, instead of filtered out of every
+   rect on every frame. */
+const BUILDINGS = new WeakMap<World, WorldRect[]>();
+const INTERIORS = new WeakMap<World, WorldRect[]>();
+function buildingsOf(world: World): WorldRect[] {
+  let list = BUILDINGS.get(world);
+  if (!list) BUILDINGS.set(world, (list = world.rects.filter((r) => r.kind === 'building')));
+  return list;
+}
+function interiorsOf(world: World): WorldRect[] {
+  let list = INTERIORS.get(world);
+  if (!list) INTERIORS.set(world, (list = world.rects.filter((r) => r.interior)));
+  return list;
+}
 /** Extra world distance beyond the screen corner before a spawn is allowed. */
 const SPAWN_MARGIN = 140;
 
@@ -532,8 +548,8 @@ export class Renderer {
     const indoorFloor = hospital || world.style === 'walkin';
     // a walk-in building has a roof over the survivor too: its ambient is a
     // cold trickle, so the ceiling tubes, the beam and a flare do the work
-    const inside = indoorFloor || (!!me && world.rects.some((r) =>
-      r.interior && (isRotated(r)
+    const inside = indoorFloor || (!!me && interiorsOf(world).some((r) =>
+      (isRotated(r)
         ? insideRect(r, me.x, me.y, 8)
         : me.x > r.x + 8 && me.x < r.x + r.w - 8 &&
           me.y > r.y + 8 && me.y < r.y + r.h - 8)));
@@ -871,8 +887,7 @@ export class Renderer {
     ctx: CanvasRenderingContext2D, world: World, v: View, night: number
   ): void {
     if (night <= 0.4) return;
-    for (const r of world.rects) {
-      if (r.kind !== 'building') continue;
+    for (const r of buildingsOf(world)) {
       if (r.x + r.w < v.x0 || r.x > v.x1 || r.y + r.h < v.y0 || r.y > v.y1) continue;
       drawBuildingGlow(ctx, r, night);
     }
@@ -983,12 +998,17 @@ export class Renderer {
     const pxH = this.canvas.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-    // a breath of sodium warmth so the grade never goes flat blue
-    ctx.save();
-    ctx.globalCompositeOperation = 'overlay';
-    ctx.fillStyle = `rgba(255,196,132,${(0.028 + night * 0.012).toFixed(3)})`;
-    ctx.fillRect(0, 0, pxW, pxH);
-    ctx.restore();
+    // a breath of sodium warmth so the grade never goes flat blue. Phones skip
+    // it: an overlay blend has to read every pixel back, it measured about
+    // 1 ms of a 14 ms phone-size night frame in Chrome, and a 3-4% warm tint
+    // does not show on a small screen.
+    if (!this.phone) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.fillStyle = `rgba(255,196,132,${(0.028 + night * 0.012).toFixed(3)})`;
+      ctx.fillRect(0, 0, pxW, pxH);
+      ctx.restore();
+    }
 
     // fog modifier: the gradient depends only on the canvas size
     if (st.modifierName === 'FOG') {

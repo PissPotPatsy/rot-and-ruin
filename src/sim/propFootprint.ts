@@ -101,24 +101,46 @@ export function markTouchesArea(m: { x: number; y: number; size: number }, area:
     m.y - half < area.y + area.h && m.y + half > area.y;
 }
 
+/** The pieces a candidate in this room could touch: furniture and walls, and
+    the other props' footprints, kept only when their bounds reach the room.
+    A candidate is first held inside the room (2 px in from every side), so a
+    piece whose bounds stay clear of the room grown by a few pixels can never
+    overlap it. The old test checked every rect and prop in the town, and
+    rebuilt every prop's footprint, at every grid point. */
+function nearRoom(
+  room: Box, rects: readonly WorldRect[], others: readonly WorldProp[]
+): { walls: readonly FrameRect[]; feet: readonly FrameRect[] } {
+  const M = 8;
+  const x0 = room.x - M, y0 = room.y - M, x1 = room.x + room.w + M, y1 = room.y + room.h + M;
+  const touches = (q: FrameRect): boolean => {
+    const bb = bounds(q);
+    return bb.x1 > x0 && bb.x0 < x1 && bb.y1 > y0 && bb.y0 < y1;
+  };
+  const walls: FrameRect[] = [];
+  for (const q of rects) {
+    if (q.kind === 'stairs' || q.kind === 'building') continue;
+    if (q.kind !== 'wall' && !FURNITURE_KINDS.has(q.kind)) continue;
+    if (touches(q)) walls.push(q);
+  }
+  const feet: FrameRect[] = [];
+  for (const o of others) {
+    const fp = propFootprint(o);
+    if (touches(fp)) feet.push(fp);
+  }
+  return { walls, feet };
+}
+
 function clearAt(
   candidate: WorldProp, flights: readonly Box[], room: Box,
-  rects: readonly WorldRect[], props: readonly WorldProp[]
+  near: { walls: readonly FrameRect[]; feet: readonly FrameRect[] }
 ): boolean {
   const fp = propFootprint(candidate);
   const bb = bounds(fp);
   if (bb.x0 < room.x + 2 || bb.y0 < room.y + 2 ||
       bb.x1 > room.x + room.w - 2 || bb.y1 > room.y + room.h - 2) return false;
   if (flights.some((f) => framesOverlap(fp, f, 2))) return false;
-  for (const q of rects) {
-    if (q.kind === 'stairs' || q.kind === 'building') continue;
-    if (q.kind !== 'wall' && !FURNITURE_KINDS.has(q.kind)) continue;
-    if (framesOverlap(fp, q, 1)) return false;
-  }
-  for (const o of props) {
-    if (o === candidate) continue;
-    if (framesOverlap(fp, propFootprint(o), 0)) return false;
-  }
+  for (const q of near.walls) if (framesOverlap(fp, q, 1)) return false;
+  for (const o of near.feet) if (framesOverlap(fp, o, 0)) return false;
   return true;
 }
 
@@ -130,7 +152,7 @@ export function relocatePropClearOfFlights<T extends WorldProp>(
 ): T | null {
   const fp = propFootprint(p);
   if (!flights.some((f) => framesOverlap(fp, f, 2))) return p;
-  const others = props.filter((o) => o !== p);
+  const near = nearRoom(room, rects, props.filter((o) => o !== p));
   let best: T | null = null;
   let bestD = Infinity;
   for (const step of [8, 4, 2]) {
@@ -140,7 +162,7 @@ export function relocatePropClearOfFlights<T extends WorldProp>(
         const cand = { ...p, x, y };
         const d = (x - p.x) * (x - p.x) + (y - p.y) * (y - p.y);
         if (d >= bestD) continue;
-        if (!clearAt(cand, flights, room, rects, others)) continue;
+        if (!clearAt(cand, flights, room, near)) continue;
         best = cand;
         bestD = d;
       }

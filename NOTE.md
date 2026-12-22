@@ -222,6 +222,48 @@ handles.
 - Credits: `src/sfx/CREDITS.md` and a line at the end of the field manual
   (Michel Baradari's packs are CC BY 3.0 and need the credit).
 
+## Deep optimization pass (2026-12-21, night)
+
+Measured first, then one change at a time. Every town change was checked
+against an exact hash of eight whole generated towns (all rects, props,
+lamps, circles and state): all eight are byte-identical after every step, so
+co-op hosts and guests still build the same town from a seed.
+
+| What | Before | After |
+| --- | --- | --- |
+| Town generation (node, 8 seeds, mean) | 2.3-2.5 s | 1.1-1.2 s |
+| Page start to game ready (Chrome, phone size, median of 4) | 2.6 s | 1.6 s |
+| Audio mixing for 10 s of a horde gunfight (offline render) | 430-550 ms | 170-200 ms |
+| Sounds started in that fight | 827 | about 500 |
+| Live gunfight loop, 160 zombies (Chrome, ms/frame, 3 runs) | 5.2-7.3 | 4.9-5.4 |
+
+What changed:
+
+- Town generation: the flood fills walked a fresh array of neighbour pairs per
+  cell (most of the cold build); prop relocation, parking strips, clear-floor
+  spots, gore spots and street junk each scanned the whole town per candidate
+  point and now test only what is near the room, building or spot (each
+  prefilter is wider than the test it feeds, so the answers cannot change);
+  wall faces are cached per room object as well as per text key.
+- Drawing: a body's wall cut-outs are found once, not by walking every town
+  rect per body per frame (the top script cost with bodies on screen); a new
+  blood stain repaints the street through a per-town bucket index instead of
+  walking every prop, rect and tree; buildings and walk-in interiors are listed
+  once per town; phones skip the 3-4% overlay warmth pass (an overlay blend
+  reads back every pixel; about 1 ms of a 14 ms phone-size night frame).
+- Sound: the audio context runs at 32 kHz (every clip is cut at 32 kHz, so
+  nothing is lost; a third less mixing and decoded-clip memory); a centred
+  voice skips its panner; the same clip group started twice within 30 ms is
+  one sound (guns are never thinned; they already keep one tail per shooter).
+  The audio gate checks the thinning.
+- Simulation: the circle resolver works on local coordinates and sorts its
+  short obstacle list in place (it allocated a sort buffer per call). This is
+  10-15% in the best runs, inside this machine's run-to-run noise.
+
+Not changed, measured: the detailed enemy rigs are the largest single drawing
+cost of a crowded night (about 2.6 ms of 14 ms here, ~560 path calls); caching
+them as sprites would change their look and is left for a separate decision.
+
 ## Checks
 
 Every `npm test` gate passes, including `feeding` (re-pinned to the new rooms)

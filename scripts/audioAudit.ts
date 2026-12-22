@@ -57,6 +57,8 @@ export interface MixMetrics {
   clipsUsed?: number;
   /** cues that still build an oscillator with every recording loaded */
   synthLeft?: number;
+  /** same-instant repeats of one clip the thinning dropped */
+  clipThinned?: number;
   spectral: Record<string, SpectralClassReport>;
 }
 
@@ -1557,6 +1559,8 @@ export async function audioAudit(): Promise<AudioAuditResult> {
       return b;
     };
     const clipRun = (label: string, play: () => void, _bus?: AudioBus): { name: ClipName | null; src: typeof clipCtx.nodes[number] | null; oscs: number } => {
+      // each check is its own moment, past the 30 ms same-clip thinning
+      clipCtx.currentTime += 1;
       const start = clipCtx.created;
       play();
       const made = clipCtx.nodes.slice(start);
@@ -1575,9 +1579,9 @@ export async function audioAudit(): Promise<AudioAuditResult> {
       const r = clipRun(`shot:${gun}`, () => clipAudio.playEvent(gunEvent(gun), 0));
       if (r.name !== gun) fail(`shot:${gun} played ${r.name}`);
       if (r.oscs > 0) fail(`shot:${gun} stacked the synth report on the recording (${r.oscs} oscillators)`);
-      let pannerNode = r.src;
-      while (pannerNode && pannerNode.kind !== 'panner') pannerNode = pannerNode.nodes[0];
-      const routedGain = pannerNode ? downstreamGain(pannerNode) : -1;
+      // from the voice's own gain to the first bus gain (a centred voice has no panner)
+      const voiceGain = r.src?.nodes[0];
+      const routedGain = voiceGain ? downstreamGain(voiceGain) : -1;
       if (Math.abs(routedGain - BUS_GAIN.sfx) > 0.001) fail(`shot:${gun} used the wrong bus: ${routedGain}`);
     }
     // the shotgun's pump follows its report
@@ -1592,6 +1596,20 @@ export async function audioAudit(): Promise<AudioAuditResult> {
     };
     if (!(lastGain(b1.src) < 0.01)) fail(`automatic fire kept every tail: first report gain ${lastGain(b1.src)}`);
     if (!(lastGain(other.src) > 0.1)) fail(`one shooter's burst cut another's report: ${lastGain(other.src)}`);
+    // ten bullet hits in one instant are one hit to the ear: the second start
+    // of a clip group inside 30 ms is dropped, a gun's own report never is
+    {
+      clipCtx.currentTime += 1;
+      const before = clipCtx.created;
+      for (let k = 0; k < 10; k++) clipAudio.impact('flesh', 0);
+      const hits = clipCtx.nodes.slice(before).filter((n) => n.kind === 'source' && n.buffer === testBufs.get('splat')).length;
+      if (hits !== 1) fail(`ten simultaneous flesh hits made ${hits} voices, expected 1`);
+      clipCtx.currentTime += 0.05;
+      const later = clipCtx.created;
+      clipAudio.impact('flesh', 0);
+      if (!clipCtx.nodes.slice(later).some((n) => n.buffer === testBufs.get('splat'))) fail('a flesh hit 50 ms later was dropped');
+      mix.clipThinned = 10 - hits;
+    }
     // reloads fit the weapon's reload time
     for (const [weapon, want] of [['pistol', 'reloadPistol'], ['smg', 'reloadRifle'], ['rifle', 'reloadRifle']] as const) {
       const secs = WEAPONS[weapon].reload;

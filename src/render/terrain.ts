@@ -28,6 +28,71 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
 // how far a shape can spill past its own box (shadows, outlines, canopies)
 const BLEED = 48;
 
+/* A bucket index over a town's props, rects and circles. A town never changes
+   after it is generated, so the index is built once per world. A stain used
+   to walk every prop, rect and tree in the town to repaint a 100px box; now it
+   reads the few buckets under the box. Candidates come back in their original
+   array order and still pass the exact `misses` test, so the paint order and
+   the pixels are the same. */
+const SHAPE_CELL = 256;
+interface ShapeIndex {
+  cols: number;
+  props: Map<number, number[]>;
+  rects: Map<number, number[]>;
+  circles: Map<number, number[]>;
+}
+const SHAPE_INDEX = new WeakMap<World, ShapeIndex>();
+
+function addBox(m: Map<number, number[]>, cols: number, i: number, x0: number, y0: number, x1: number, y1: number): void {
+  const c0 = Math.max(0, Math.floor(x0 / SHAPE_CELL)), c1 = Math.max(0, Math.floor(x1 / SHAPE_CELL));
+  const r0 = Math.max(0, Math.floor(y0 / SHAPE_CELL)), r1 = Math.max(0, Math.floor(y1 / SHAPE_CELL));
+  for (let r = r0; r <= r1; r++) {
+    for (let c = Math.min(c0, cols - 1); c <= Math.min(c1, cols - 1); c++) {
+      const k = r * cols + c;
+      let list = m.get(k);
+      if (!list) m.set(k, (list = []));
+      list.push(i);
+    }
+  }
+}
+
+function shapeIndex(world: World): ShapeIndex {
+  let ix = SHAPE_INDEX.get(world);
+  if (ix) return ix;
+  const cols = Math.ceil(world.w / SHAPE_CELL) + 1;
+  ix = { cols, props: new Map(), rects: new Map(), circles: new Map() };
+  // each box is the widest `misses` can accept: the shape plus BLEED (and
+  // the hospital canopy's extra reach), one pixel more for rounding
+  const B = BLEED + 1;
+  world.props.forEach((p, i) => addBox(ix!.props, cols, i, p.x - 64 - B, p.y - 64 - B, p.x + 64 + B, p.y + 64 + B));
+  world.rects.forEach((r, i) => {
+    const bleed = r.tag === 'hospital' ? 100 : 0;
+    addBox(ix!.rects, cols, i, r.x - B, r.y - B, r.x + r.w + B, r.y + r.h + bleed + B);
+  });
+  world.circles.forEach((o, i) => addBox(ix!.circles, cols, i, o.x - o.r - B, o.y - o.r - B, o.x + o.r + B, o.y + o.r + B));
+  SHAPE_INDEX.set(world, ix);
+  return ix;
+}
+
+/** Indices in the buckets under a box, ascending and without repeats. */
+function shapesIn(m: Map<number, number[]>, cols: number, x0: number, y0: number, x1: number, y1: number, out: number[]): number[] {
+  out.length = 0;
+  const c0 = Math.max(0, Math.floor(x0 / SHAPE_CELL)), c1 = Math.min(cols - 1, Math.max(0, Math.floor(x1 / SHAPE_CELL)));
+  const r0 = Math.max(0, Math.floor(y0 / SHAPE_CELL)), r1 = Math.max(0, Math.floor(y1 / SHAPE_CELL));
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const list = m.get(r * cols + c);
+      if (list) for (const i of list) out.push(i);
+    }
+  }
+  out.sort((a, b) => a - b);
+  let n = 0;
+  for (let k = 0; k < out.length; k++) if (k === 0 || out[k] !== out[k - 1]) out[n++] = out[k];
+  out.length = n;
+  return out;
+}
+const SHAPE_BUF: number[] = [];
+
 /** The seed of one chunk's ground scatter, shared by every chunk that paints it. */
 function chunkSeed(cx: number, cy: number): number {
   return (Math.imul(cx + 7, 374761393) ^ Math.imul(cy + 3, 668265263)) >>> 0;
@@ -562,7 +627,9 @@ export class Terrain {
 
     // bodies, blood and debris go down before the walls and furniture: a
     // corpse beside a wall must not paint its pool over the wall face
-    for (const p of world.props) {
+    const ix = shapeIndex(world);
+    for (const i of shapesIn(ix.props, ix.cols, x0, y0, x1, y1, SHAPE_BUF)) {
+      const p = world.props[i];
       // a rug is 120px wide and a body pool reaches past its centre
       if (misses(p.x - 64, p.y - 64, 128, 128)) continue;
       drawJunk(g, p);
@@ -575,7 +642,8 @@ export class Terrain {
       else if (q.kind === 'car') drawCar(g, q);
       else drawHospitalRect(g, q, world.style !== 'hospital');
     };
-    for (const r of world.rects) {
+    for (const ri of shapesIn(ix.rects, ix.cols, x0, y0, x1, y1, SHAPE_BUF)) {
+      const r = world.rects[ri];
       // the hospital entrance reaches 78px into the ambulance lane, farther
       // than the normal shape bleed; keep the whole canopy in every chunk
       const bleed = r.tag === 'hospital' ? 100 : 0;
@@ -596,7 +664,8 @@ export class Terrain {
     }
 
     const circles: WorldCircle[] = [];
-    for (const o of world.circles) {
+    for (const ci of shapesIn(ix.circles, ix.cols, x0, y0, x1, y1, SHAPE_BUF)) {
+      const o = world.circles[ci];
       if (misses(o.x - o.r, o.y - o.r, o.r * 2, o.r * 2)) continue;
       circles.push(o);
     }

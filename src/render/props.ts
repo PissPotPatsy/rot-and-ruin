@@ -3316,6 +3316,10 @@ const CORPSE_BLOCKERS = new Set<string>([
 
 /** Bodies from the current run, drawn under the living. A wall or a piece of
     furniture cuts the dead body at its near edge instead of being painted over. */
+const REMAIN_HOLES = new WeakMap<Remain, {
+  blockers: readonly WorldRect[]; x: number; y: number; reach: number; holes: readonly WorldRect[];
+}>();
+
 export function drawRemains(
   ctx: CanvasRenderingContext2D, remains: readonly Remain[],
   x0: number, y0: number, x1: number, y1: number,
@@ -3324,13 +3328,22 @@ export function drawRemains(
   for (const r of remains) {
     if (r.x < x0 || r.x > x1 || r.y < y0 || r.y > y1) continue;
     const reach = Math.max(24, r.r * 2.4);
-    const holes: WorldRect[] = [];
-    for (const q of blockers) {
-      if (!CORPSE_BLOCKERS.has(q.kind)) continue;
-      if (q.x > r.x + reach || q.x + q.w < r.x - reach ||
-          q.y > r.y + reach || q.y + q.h < r.y - reach) continue;
-      holes.push(q);
+    // The walls and furniture a body is cut around do not move, and neither
+    // does the body: find them once, not by walking the whole town per body
+    // per frame (the top script cost of a fight with bodies on screen).
+    let hit = REMAIN_HOLES.get(r);
+    if (!hit || hit.blockers !== blockers || hit.x !== r.x || hit.y !== r.y || hit.reach !== reach) {
+      const found: WorldRect[] = [];
+      for (const q of blockers) {
+        if (!CORPSE_BLOCKERS.has(q.kind)) continue;
+        if (q.x > r.x + reach || q.x + q.w < r.x - reach ||
+            q.y > r.y + reach || q.y + q.h < r.y - reach) continue;
+        found.push(q);
+      }
+      hit = { blockers, x: r.x, y: r.y, reach, holes: found };
+      REMAIN_HOLES.set(r, hit);
     }
+    const holes = hit.holes;
     ctx.save();
     if (holes.length > 0) {
       ctx.beginPath();
