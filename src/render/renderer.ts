@@ -1,7 +1,8 @@
 import { barricadeHere } from '../sim/barricade';
 import { TAU, clamp, damp, type Settings } from '../core';
 import type { TouchUI } from '../input';
-import { WEAPONS, flashlightPower } from '../sim/config';
+import { REVIVE_TIME, WEAPONS, flashlightPower } from '../sim/config';
+import { downShare, isDown } from '../sim/revive';
 import type { EnemyState, Flare, Lamp, PlayerState, SimEvent, SimState, World, WorldRect } from '../sim/types';
 import { blocked, buildingAt } from '../sim/world';
 import { SEARCH_TIME, searchables } from '../sim/craft';
@@ -32,6 +33,7 @@ const DENSE_HORDE = 55;
    rect on every frame. */
 const BUILDINGS = new WeakMap<World, WorldRect[]>();
 const INTERIORS = new WeakMap<World, WorldRect[]>();
+const CENTRES = new WeakMap<object, Float64Array>();
 function buildingsOf(world: World): WorldRect[] {
   let list = BUILDINGS.get(world);
   if (!list) BUILDINGS.set(world, (list = world.rects.filter((r) => r.kind === 'building')));
@@ -274,6 +276,11 @@ export class Renderer {
     ctx.translate(-this.camX, -this.camY);
   }
 
+  /** Between frames: get the ground ahead of the survivor ready. */
+  prepare(world: World, ms: number): void {
+    if (this.lastSeed === world.seed) this.terrain.prepare(world, this.view(), ms);
+  }
+
   private view(): View {
     const hw = this.vw / 2 / this.zoom;
     const hh = this.vh / 2 / this.zoom;
@@ -329,7 +336,10 @@ export class Renderer {
   ): void {
     this.sampleFrame(frameDt);
     // when player one goes down, the camera and HUD follow whoever is still standing
-    const me = focused && focused.alive ? focused : st.players.find((q) => q.alive) ?? focused;
+    // a survivor who is only down keeps their own screen: they wait where they
+    // fell. On one shared screen the camera stays with whoever is standing.
+    const waits = !!focused && isDown(focused) && (!localPlayers || localPlayers.includes(focused));
+    const me = focused && (focused.alive || waits) ? focused : st.players.find((q) => q.alive) ?? focused;
     this.time += dt;
     if (this.lastSeed !== world.seed) {
       this.terrain.reset();
@@ -361,8 +371,9 @@ export class Renderer {
       this.actorBuf.push({ y: e.y, e, p: null });
     }
     for (const p of st.players) {
-      if (!p.alive) continue;
-      this.actorBuf.push({ y: p.y, e: null, p });
+      if (!p.alive && !isDown(p)) continue;
+      // a body on the ground lies under everyone standing near it
+      this.actorBuf.push({ y: p.alive ? p.y : p.y - 40, e: null, p });
     }
     // other survivors share the player's body rig (it reads only pose fields)
     for (const s of st.survivors ?? []) {
@@ -488,6 +499,7 @@ export class Renderer {
     }
     this.drawSurvivorTags(ctx, st, v);
     if (me) this.drawSearchHints(ctx, st, world, me);
+    this.drawDownRings(ctx, st);
 
     /* --- projectiles --- */
     this.drawProjectiles(ctx, st);
@@ -591,6 +603,10 @@ export class Renderer {
     }
 
     for (const pl of st.players) {
+      if (isDown(pl)) {
+        // a dim red glow, so a fallen partner can be found in the dark
+        lights.push({ x: pl.x, y: pl.y, r: 150, color: [255, 92, 66], intensity: 0.55 });
+      }
       if (!pl.alive) continue;
       if (pl.flashlight) {
         // a noon beam would be a bright cone with nothing to light up, so it
@@ -774,11 +790,24 @@ export class Renderer {
     ctx.strokeStyle = 'rgba(232,180,90,0.42)';
     ctx.lineWidth = 1.4;
     ctx.setLineDash([5, 4]);
-    for (const s of list) {
-      const r = s.rect;
-      const cx = r.x + r.w / 2;
-      const cy = r.y + r.h / 2;
+    // the furniture never moves: its centres sit in one flat list, so a frame
+    // does not visit every wardrobe in town
+    let at = CENTRES.get(list);
+    if (!at) {
+      at = new Float64Array(list.length * 2);
+      for (let i = 0; i < list.length; i++) {
+        const r = list[i].rect;
+        at[i * 2] = r.x + r.w / 2;
+        at[i * 2 + 1] = r.y + r.h / 2;
+      }
+      CENTRES.set(list, at);
+    }
+    for (let i = 0; i < list.length; i++) {
+      const cx = at[i * 2];
+      const cy = at[i * 2 + 1];
       if (Math.abs(cx - me.x) > 150 || Math.abs(cy - me.y) > 150) continue;
+      const s = list[i];
+      const r = s.rect;
       if (done.includes(s.id)) continue;
       ctx.save();
       ctx.translate(cx, cy);
@@ -817,6 +846,35 @@ export class Renderer {
     ctx.restore();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
+  }
+
+  /** Time left as a draining red ring; help given as a green one filling. */
+  private drawDownRings(ctx: CanvasRenderingContext2D, st: SimState): void {
+    for (const p of st.players) {
+      if (!isDown(p)) continue;
+      const top = -Math.PI / 2;
+      ctx.save();
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 38, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(226,84,58,0.95)';
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 38, top, top + TAU * downShare(p));
+      ctx.stroke();
+      const help = Math.min(1, (p.reviveT ?? 0) / REVIVE_TIME);
+      if (help > 0) {
+        ctx.strokeStyle = 'rgba(176,226,130,0.98)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 31, top, top + TAU * help);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   /** A survivor's jacket colour, name and health. Drawn before the ceilings,

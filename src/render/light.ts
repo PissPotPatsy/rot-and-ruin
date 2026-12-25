@@ -48,6 +48,11 @@ function relevanceOf(l: Light, cx: number, cy: number): number {
 
 const SEG_CACHE: number[] = [];
 const ANG_CACHE: number[] = [];
+/** The sorted fan being cast: its angles, their directions, the reach so far. */
+let FAN = new Float64Array(0);
+let FAN_X = new Float64Array(0);
+let FAN_Y = new Float64Array(0);
+let FAN_D = new Float64Array(0);
 /** The visibility cast's own obstacle scratch; never shared with the sim. */
 const NEAR_LIGHTS: number[] = [];
 const MAX_LIGHTS = { low: 6, med: 10, high: 12 } as const;
@@ -143,6 +148,136 @@ const LAMP_POLYS = new WeakMap<World, Map<string, number[]>>();
 
 /** Recently cast shapes of moving lights kept for reuse. */
 const STILL_KEEP = 8;
+
+/** First index in the fan at or past an angle. */
+function fanFrom(a: number, n: number): number {
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (FAN[mid] < a) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Shorten rays `from`..`to` of the fan where one wall edge stops them. */
+function castEdge(ox: number, oy: number, i: number, from: number, to: number): void {
+  const wx = SEG_CACHE[i] - ox;
+  const wy = SEG_CACHE[i + 1] - oy;
+  const sx = SEG_CACHE[i + 2] - SEG_CACHE[i];
+  const sy = SEG_CACHE[i + 3] - SEG_CACHE[i + 1];
+  const reach = wx * sy - wy * sx;
+  for (let k = from; k < to; k++) {
+    const dx = FAN_X[k];
+    const dy = FAN_Y[k];
+    const den = dx * sy - dy * sx;
+    if (Math.abs(den) < 1e-9) continue;
+    const t = reach / den;
+    if (t <= 0.6 || t >= FAN_D[k]) continue;
+    const u = (wx * dy - wy * dx) / den;
+    if (u < 0 || u > 1) continue;
+    FAN_D[k] = t;
+  }
+}
+
+/** Cast the whole fan. A wall edge only stops the rays between its two ends,
+    so each edge visits those and no others. Testing every ray against every
+    edge gave the same shape for about 8 ms of a slow phone's night frame. */
+function castFan(ox: number, oy: number, max: number, n: number): void {
+  if (n === 0) return;
+  const first = FAN[0];
+  const last = FAN[n - 1];
+  for (let i = 0; i < SEG_CACHE.length; i += 4) {
+    const ax = SEG_CACHE[i] - ox;
+    const ay = SEG_CACHE[i + 1] - oy;
+    const bx = SEG_CACHE[i + 2] - ox;
+    const by = SEG_CACHE[i + 3] - oy;
+    const sx = bx - ax;
+    const sy = by - ay;
+    const len2 = sx * sx + sy * sy;
+    const k = len2 > 0 ? Math.max(0, Math.min(1, -(ax * sx + ay * sy) / len2)) : 0;
+    const nx = ax + sx * k;
+    const ny = ay + sy * k;
+    const near2 = nx * nx + ny * ny;
+    if (near2 > (max + 1) * (max + 1)) continue;   // the whole edge is out of reach
+    if (near2 < 4) {
+      // standing on the edge: its two ends say nothing useful about the angle
+      castEdge(ox, oy, i, 0, n);
+      continue;
+    }
+    const a = Math.atan2(ay, ax);
+    let turn = Math.atan2(by, bx) - a;
+    if (turn > Math.PI) turn -= TAU;
+    else if (turn < -Math.PI) turn += TAU;
+    // the slack is far wider than any rounding and far finer than a ray step
+    let lo = Math.min(a, a + turn) - 1e-6;
+    let hi = Math.max(a, a + turn) + 1e-6;
+    const back = Math.ceil((hi - TAU - first) / TAU);
+    lo -= back * TAU;
+    hi -= back * TAU;
+    for (; lo <= last; lo += TAU, hi += TAU) {
+      if (hi >= first) castEdge(ox, oy, i, fanFrom(lo, n), fanFrom(hi, n));
+    }
+  }
+}
+
+/** How far, in world pixels, a trimmed outline may stray from the cast one. */
+const TRIM = 0.01;
+
+/** Drop the points that sit on the straight line between their neighbours:
+    several rays land on every wall, and only its ends shape the light. The
+    canvas gets a path a fraction as long, twice for every light. One walk
+    along the outline: from the last kept point, every point passed narrows
+    the directions that still run within TRIM of all of them. */
+export function trimmed(pts: number[]): number[] {
+  const n = pts.length;
+  if (n <= 8) return pts;
+  const out = [pts[0], pts[1]];
+  let ax = pts[0];
+  let ay = pts[1];
+  let base = 0;      // the direction the slack is measured from
+  let lo = -Infinity;
+  let hi = Infinity;
+  let far = 0;       // how far along that direction the outline has come
+  for (let i = 2; i < n; i += 2) {
+    let dx = pts[i] - ax;
+    let dy = pts[i + 1] - ay;
+    let d = Math.hypot(dx, dy);
+    let turn = 0;
+    if (far > 0) {
+      turn = Math.atan2(dy, dx) - base;
+      if (turn > Math.PI) turn -= TAU;
+      else if (turn < -Math.PI) turn += TAU;
+    }
+    if (far > 0 && (d < far || turn < lo || turn > hi)) {
+      // the line bends here: the point before this one is a real corner
+      ax = pts[i - 2];
+      ay = pts[i - 1];
+      out.push(ax, ay);
+      far = 0;
+      dx = pts[i] - ax;
+      dy = pts[i + 1] - ay;
+      d = Math.hypot(dx, dy);
+      turn = 0;
+    }
+    if (d < TRIM) continue;
+    if (far === 0) {
+      base = Math.atan2(dy, dx);
+      lo = -Infinity;
+      hi = Infinity;
+    }
+    const slack = Math.asin(Math.min(1, TRIM / d));
+    lo = Math.max(lo, turn - slack);
+    hi = Math.min(hi, turn + slack);
+    far = d;
+  }
+  // a beam that meets one flat wall comes down to that wall's two ends, and an
+  // outline needs three points to count as a shape
+  if (out.length < 4) out.push((out[0] + pts[n - 2]) / 2, (out[1] + pts[n - 1]) / 2);
+  out.push(pts[n - 2], pts[n - 1]);
+  return out;
+}
 
 export class Lighting {
   private frame = 0;
@@ -371,7 +506,7 @@ export class Lighting {
     let poly = cache.get(key);
     if (!poly) {
       if (cache.size > 600) cache.clear();
-      poly = this.visibilityPolygon(world, l, rays, wallsOnly);
+      poly = trimmed(this.visibilityPolygon(world, l, rays, wallsOnly));
       cache.set(key, poly);
     }
     return poly;
@@ -393,7 +528,7 @@ export class Lighting {
         return c.poly;
       }
     }
-    const poly = this.visibilityPolygon(world, l, rays, wallsOnly);
+    const poly = trimmed(this.visibilityPolygon(world, l, rays, wallsOnly));
     // keep the few most recently used shapes: two players' beams and glows
     if (this.still.length >= STILL_KEEP) {
       let old = 0;
@@ -454,38 +589,29 @@ export class Lighting {
       ANG_CACHE.push(unwrapped - 0.0009, unwrapped, unwrapped + 0.0009);
     }
 
-    ANG_CACHE.sort((a, b) => a - b);
-    const out: number[] = [];
-    for (let i = 0; i < ANG_CACHE.length; i++) {
-      const a = ANG_CACHE[i];
-      const d = this.cast(l.x, l.y, a, l.r);
-      out.push(l.x + Math.cos(a) * d, l.y + Math.sin(a) * d);
+    const n = ANG_CACHE.length;
+    if (FAN.length < n) {
+      FAN = new Float64Array(n * 2);
+      FAN_X = new Float64Array(n * 2);
+      FAN_Y = new Float64Array(n * 2);
+      FAN_D = new Float64Array(n * 2);
     }
+    for (let i = 0; i < n; i++) FAN[i] = ANG_CACHE[i];
+    // a typed array sorts by number without calling back for every pair
+    FAN.subarray(0, n).sort();
+    for (let i = 0; i < n; i++) {
+      FAN_X[i] = Math.cos(FAN[i]);
+      FAN_Y[i] = Math.sin(FAN[i]);
+      FAN_D[i] = l.r;
+    }
+    castFan(l.x, l.y, l.r, n);
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) out.push(l.x + FAN_X[i] * FAN_D[i], l.y + FAN_Y[i] * FAN_D[i]);
     /* A full-circle fan runs from 0 to just short of 2π. Close it with the
        first point, or the last ray step stays outside the polygon and every
        lamp throws a thin black wedge along the start angle across the floor.
        A real cone keeps its open edge: the dark outside the beam is intended. */
     if (!cone && out.length >= 2) out.push(out[0], out[1]);
     return out;
-  }
-
-  private cast(ox: number, oy: number, a: number, max: number): number {
-    const dx = Math.cos(a);
-    const dy = Math.sin(a);
-    let best = max;
-    for (let i = 0; i < SEG_CACHE.length; i += 4) {
-      const x3 = SEG_CACHE[i];
-      const y3 = SEG_CACHE[i + 1];
-      const sx = SEG_CACHE[i + 2] - x3;
-      const sy = SEG_CACHE[i + 3] - y3;
-      const den = dx * sy - dy * sx;
-      if (Math.abs(den) < 1e-9) continue;
-      const t = ((x3 - ox) * sy - (y3 - oy) * sx) / den;
-      if (t <= 0.6 || t >= best) continue;
-      const u = ((x3 - ox) * dy - (y3 - oy) * dx) / den;
-      if (u < 0 || u > 1) continue;
-      best = t;
-    }
-    return best;
   }
 }

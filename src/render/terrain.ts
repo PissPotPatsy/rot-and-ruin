@@ -15,6 +15,11 @@ import { drawHouseRoof } from './roofs';
 
 const CHUNK = 512;
 const MAX_CHUNKS = 34;
+/** How far past the view the ground is made ready, in world pixels: about two
+    seconds of sprinting. */
+const AHEAD = 384;
+/** Fixed shapes painted between two looks at the clock. */
+const SLICE = 6;
 
 function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax;
@@ -91,7 +96,6 @@ function shapesIn(m: Map<number, number[]>, cols: number, x0: number, y0: number
   out.length = n;
   return out;
 }
-const SHAPE_BUF: number[] = [];
 
 /** The seed of one chunk's ground scatter, shared by every chunk that paints it. */
 function chunkSeed(cx: number, cy: number): number {
@@ -104,21 +108,58 @@ function decalReach(r: number, smear: number): number {
   return r * (smear * 1.25 + 1.65);
 }
 
+/** Flat ground: people bleed on it. */
+function isFloor(r: WorldRect): boolean {
+  return r.kind === 'plaza' || r.kind === 'parking' || r.kind === 'path' || (r.kind === 'building' && !!r.interior);
+}
+
+/** Paint a shape, in its own turned local frame if it stands at an angle. */
+function turned(g: CanvasRenderingContext2D, r: WorldRect, paint: (q: WorldRect) => void): void {
+  if (!r.angle || r.rw === undefined || r.rh === undefined) {
+    paint(r);
+    return;
+  }
+  g.save();
+  g.translate(r.x + r.w / 2, r.y + r.h / 2);
+  g.rotate(r.angle);
+  paint({
+    ...r, x: -r.rw / 2, y: -r.rh / 2, w: r.rw, h: r.rh,
+    angle: 0, rw: undefined, rh: undefined
+  });
+  g.restore();
+}
+
+interface Box { x0: number; y0: number; x1: number; y1: number }
+
+/** World distance from a view to a chunk: 0 when any of it is inside. */
+function chunkGap(key: number, v: Box): number {
+  const x = (key % 4096) * CHUNK;
+  const y = Math.floor(key / 4096) * CHUNK;
+  return Math.max(v.x0 - x - CHUNK, x - v.x1, 0) + Math.max(v.y0 - y - CHUNK, y - v.y1, 0);
+}
+
 export class Terrain {
   // a numeric key: cx,cy are small, so one multiply beats a string per chunk
   private chunks = new Map<number, HTMLCanvasElement>();
-  private order: number[] = [];
+  /** the chunk being made ahead of time, a slice per frame */
+  private job: { key: number; canvas: HTMLCanvasElement; steps: Iterator<void>; world: World } | null = null;
   // blood is permanent paint on the street: each new decal is stamped into the
   // chunk image once, and replayed if that chunk is ever baked again
   private stamps = new Map<number, Decal[]>();
   private stampEntries = 0;
   private seenDecals = new WeakSet<object>();
+  /** splats waiting for their place on a finished chunk */
+  private wet: { d: Decal; key: number }[] = [];
+  /** How many of them to paint in one frame. The game loop sets a small number;
+      a still picture paints them all. */
+  stampsPerFrame = Infinity;
   private lastDecal: Decal | null = null;
 
   constructor(private atlas: Atlas) {}
 
-  private bake(world: World, cx: number, cy: number): HTMLCanvasElement {
-    const c = document.createElement('canvas');
+  /** Paint one chunk, pausing between pieces so that a caller with little time
+      can carry on next frame. The result does not depend on the pauses. */
+  private *bake(c: HTMLCanvasElement, world: World, cx: number, cy: number): Generator<void> {
     c.width = CHUNK;
     c.height = CHUNK;
     const g = c.getContext('2d')!;
@@ -154,6 +195,7 @@ export class Terrain {
         const r2 = own ? rand : mulberry32(chunkSeed(cx + nx, cy + ny));
         this.paintPatches(g, r2, (cx + nx) * CHUNK, (cy + ny) * CHUNK, ox, oy);
       }
+      yield;
     }
 
     /* ---- detail scatter: tufts, stones, litter, cracks ---- */
@@ -180,6 +222,7 @@ export class Terrain {
     };
 
     for (let i = 0; i < 520; i++) {
+      if (i % 40 === 0) yield;
       const x = ox + hash2(cx * 977 + i, cy * 131, 11) * CHUNK;
       const y = oy + hash2(cx * 53 + i, cy * 911, 17) * CHUNK;
       const r = hash2(i, cx * 31 + cy, 5);
@@ -239,14 +282,91 @@ export class Terrain {
 
     }
 
-    // blood soaks into the floor, so it goes under every wall, bed and car
+    yield;
+    // blood soaks into the floor, so it goes under every wall, bed and car but
+    // over the floor itself: painted before it, a room was clean again whenever
+    // its ground was made a second time
+    this.streetFloors(g, world, ox, oy, ox + CHUNK, oy + CHUNK);
+    yield;
     const stamped = this.stamps.get(cy * 4096 + cx);
-    if (stamped) for (const d of stamped) this.paintDecal(g, world, d, ox, oy, false);
+    const under = stamped ? stamped.slice() : [];
+    for (const d of under) this.paintDecal(g, world, d, ox, oy, false);
 
     // the street itself, baked above the dirt and the stains
-    this.bakeStreet(g, world, cx, cy);
+    yield* this.streetShapes(g, world, ox, oy, ox + CHUNK, oy + CHUNK);
 
-    return c;
+    // blood that fell here while this chunk was still being made
+    const now = this.stamps.get(cy * 4096 + cx);
+    if (now) for (const d of now) if (!under.includes(d)) this.paintDecal(g, world, d, ox, oy);
+  }
+
+  /** The finished image of one chunk, made on the spot if it is not ready. */
+  private chunk(world: World, key: number, view: Box): HTMLCanvasElement {
+    const done = this.chunks.get(key);
+    if (done) return done;
+    const job = this.job && this.job.key === key && this.job.world === world ? this.job : this.begin(world, key);
+    while (!job.steps.next().done) { /* it is on screen: finish it now */ }
+    return this.keep(job, view);
+  }
+
+  private begin(world: World, key: number): NonNullable<Terrain['job']> {
+    const canvas = document.createElement('canvas');
+    return { key, canvas, world, steps: this.bake(canvas, world, key % 4096, Math.floor(key / 4096)) };
+  }
+
+  private keep(job: NonNullable<Terrain['job']>, view: Box): HTMLCanvasElement {
+    this.chunks.set(job.key, job.canvas);
+    if (this.job === job) this.job = null;
+    // a fresh image already holds every splat on its list
+    this.wet = this.wet.filter((w) => w.key !== job.key);
+    if (this.chunks.size > MAX_CHUNKS) {
+      // the farthest one goes. Dropping the oldest threw away ground that was
+      // still on screen or about to be walked back to.
+      let drop = job.key;
+      let worst = -1;
+      for (const k of this.chunks.keys()) {
+        const d = chunkGap(k, view);
+        if (d > worst) {
+          worst = d;
+          drop = k;
+        }
+      }
+      if (drop !== job.key) this.chunks.delete(drop);
+    }
+    return job.canvas;
+  }
+
+  /** Get the ground just outside the view ready, for at most `ms` this frame.
+      Baking a chunk when it scrolled into sight froze that one frame for about
+      a tenth of a second on a slow phone. */
+  prepare(world: World, view: Box, ms: number): void {
+    const until = performance.now() + ms;
+    do {
+      if (this.job && (this.job.world !== world || this.chunks.has(this.job.key) || chunkGap(this.job.key, view) > AHEAD + CHUNK)) this.job = null;
+      if (!this.job) {
+        let next = -1;
+        let near = Infinity;
+        const cx1 = Math.floor(Math.min(world.w, view.x1 + AHEAD) / CHUNK);
+        const cy1 = Math.floor(Math.min(world.h, view.y1 + AHEAD) / CHUNK);
+        for (let cy = Math.max(0, Math.floor((view.y0 - AHEAD) / CHUNK)); cy <= cy1; cy++) {
+          for (let cx = Math.max(0, Math.floor((view.x0 - AHEAD) / CHUNK)); cx <= cx1; cx++) {
+            const key = cy * 4096 + cx;
+            if (this.chunks.has(key)) continue;
+            const d = chunkGap(key, view);
+            if (d < near) {
+              near = d;
+              next = key;
+            }
+          }
+        }
+        if (next < 0) return;
+        this.job = this.begin(world, next);
+      }
+      if (this.job.steps.next().done) {
+        this.keep(this.job, view);
+        return;   // the browser paints the finished image now: enough for one frame
+      }
+    } while (performance.now() < until);
   }
 
   /** One chunk's wet patches and dirt, drawn from its own seed. Consumes the
@@ -432,17 +552,7 @@ export class Terrain {
       for (let cx = cx0; cx <= cx1; cx++) {
         if (cx < 0 || cy < 0) continue;
         if (cx * CHUNK > world.w || cy * CHUNK > world.h) continue;
-        const key = cy * 4096 + cx;
-        let c = this.chunks.get(key);
-        if (!c) {
-          c = this.bake(world, cx, cy);
-          this.chunks.set(key, c);
-          this.order.push(key);
-          if (this.order.length > MAX_CHUNKS) {
-            const drop = this.order.shift();
-            if (drop !== undefined && drop !== key) this.chunks.delete(drop);
-          }
-        }
+        const c = this.chunk(world, cy * 4096 + cx, view);
         // blit only the slice the view can see; edge chunks are mostly off screen
         const ox = cx * CHUNK;
         const oy = cy * CHUNK;
@@ -589,50 +699,49 @@ export class Terrain {
     }
   }
 
-  /**
-   * Buildings, foliage, cars and clutter never move, so they bake into the same
-   * chunk image as the ground: a frame then costs one blit per chunk instead of
-   * several hundred path and fill calls.
-   */
-  private bakeStreet(g: CanvasRenderingContext2D, world: World, cx: number, cy: number): void {
-    // the ground pass already put the context in world space
-    this.streetShapes(g, world, cx * CHUNK, cy * CHUNK, (cx + 1) * CHUNK, (cy + 1) * CHUNK);
-  }
-
-  /** Walk-in floors first, before any decal or prop: a body must lie on the
-      floor, not under it. */
+  /** Walk-in floors and paving first, before any decal or prop: a body and its
+      blood must lie on the floor, not under it. The town square, the car parks
+      and the garden paths used to be painted with the walls, so no blood ever
+      showed on them. */
   private streetFloors(
     g: CanvasRenderingContext2D, world: World, x0: number, y0: number, x1: number, y1: number
   ): void {
-    for (const r of world.rects) {
-      if (!r.interior || r.kind !== 'building') continue;
+    const ix = shapeIndex(world);
+    for (const i of shapesIn(ix.rects, ix.cols, x0, y0, x1, y1, [])) {
+      const r = world.rects[i];
+      if (!isFloor(r)) continue;
       if (r.x + r.w + BLEED < x0 || r.x - BLEED > x1 || r.y + r.h + BLEED < y0 || r.y - BLEED > y1) continue;
-      drawBuilding(g, r);
+      if (r.kind === 'building') drawBuilding(g, r);
+      else turned(g, r, (q) => drawHospitalRect(g, q, world.style !== 'hospital'));
     }
   }
 
   /** Every fixed shape in a box of the world, in the order the street paints
       them: used to bake a chunk and to put the street back over a fresh stain.
-      A decal redraw skips the floors, or the stain would be covered again. */
-  private streetShapes(
-    g: CanvasRenderingContext2D, world: World, x0: number, y0: number, x1: number, y1: number,
-    withFloors = true
-  ): void {
+      Buildings, foliage, cars and clutter never move, so they bake into the
+      same image as the ground: a frame then costs one blit per chunk instead of
+      several hundred path and fill calls. The floors are not part of it: they
+      lie under the stains. */
+  private *streetShapes(
+    g: CanvasRenderingContext2D, world: World, x0: number, y0: number, x1: number, y1: number
+  ): Generator<void> {
     // a shape is baked into every chunk it can reach, so a canopy or a roof
     // that straddles a boundary is complete across the two images
     const misses = (x: number, y: number, w: number, h: number): boolean =>
       x + w + BLEED < x0 || x - BLEED > x1 || y + h + BLEED < y0 || y - BLEED > y1;
 
-    if (withFloors) this.streetFloors(g, world, x0, y0, x1, y1);
+    let done = 0;
 
     // bodies, blood and debris go down before the walls and furniture: a
     // corpse beside a wall must not paint its pool over the wall face
     const ix = shapeIndex(world);
-    for (const i of shapesIn(ix.props, ix.cols, x0, y0, x1, y1, SHAPE_BUF)) {
+    // a list of its own each time: another bake may run during a pause
+    for (const i of shapesIn(ix.props, ix.cols, x0, y0, x1, y1, [])) {
       const p = world.props[i];
       // a rug is 120px wide and a body pool reaches past its centre
       if (misses(p.x - 64, p.y - 64, 128, 128)) continue;
       drawJunk(g, p);
+      if (++done % SLICE === 0) yield;
     }
 
     const paintShape = (q: WorldRect): void => {
@@ -642,29 +751,20 @@ export class Terrain {
       else if (q.kind === 'car') drawCar(g, q);
       else drawHospitalRect(g, q, world.style !== 'hospital');
     };
-    for (const ri of shapesIn(ix.rects, ix.cols, x0, y0, x1, y1, SHAPE_BUF)) {
+    for (const ri of shapesIn(ix.rects, ix.cols, x0, y0, x1, y1, [])) {
       const r = world.rects[ri];
       // the hospital entrance reaches 78px into the ambulance lane, farther
       // than the normal shape bleed; keep the whole canopy in every chunk
       const bleed = r.tag === 'hospital' ? 100 : 0;
       if (misses(r.x, r.y, r.w, r.h + bleed)) continue;
-      // the walk-in floor is already down; this pass adds walls and furniture
-      if (r.interior && r.kind === 'building') continue;
-      if (r.angle && r.rw !== undefined && r.rh !== undefined) {
-        // A rotated house part is painted in its own turned local frame.
-        g.save();
-        g.translate(r.x + r.w / 2, r.y + r.h / 2);
-        g.rotate(r.angle);
-        paintShape({
-          ...r, x: -r.rw / 2, y: -r.rh / 2, w: r.rw, h: r.rh,
-          angle: 0, rw: undefined, rh: undefined
-        });
-        g.restore();
-      } else paintShape(r);
+      // the floor is already down; this pass adds walls and furniture
+      if (isFloor(r)) continue;
+      turned(g, r, paintShape);
+      if (++done % SLICE === 0) yield;
     }
 
     const circles: WorldCircle[] = [];
-    for (const ci of shapesIn(ix.circles, ix.cols, x0, y0, x1, y1, SHAPE_BUF)) {
+    for (const ci of shapesIn(ix.circles, ix.cols, x0, y0, x1, y1, [])) {
       const o = world.circles[ci];
       if (misses(o.x - o.r, o.y - o.r, o.r * 2, o.r * 2)) continue;
       circles.push(o);
@@ -677,6 +777,7 @@ export class Terrain {
       else if (o.kind === 'fountain') drawFountain(g, o);
       else if (o.kind === 'pond') drawPond(g, o);
       else if (o.kind === 'watertower') drawWatertower(g, o);
+      if (++done % SLICE === 0) yield;
     }
 
     // wall blood sits above the wall paint, so it reads at eye level
@@ -688,13 +789,17 @@ export class Terrain {
     const n = decals.length;
     if (n === 0) {
       this.lastDecal = null;
+      this.wet.length = 0;
       return;
     }
     // Decals only append; the cap drops the oldest. If the one that was last is
     // still last, nothing is new, and a quiet frame walks zero decals instead
     // of up to 320 WeakSet lookups.
     const last = decals[n - 1];
-    if (last === this.lastDecal) return;
+    if (last === this.lastDecal) {
+      if (this.wet.length > 0) this.paintWet(world);
+      return;
+    }
     let from = -1;
     if (this.lastDecal) {
       for (let i = n - 2; i >= 0; i--) {
@@ -724,12 +829,25 @@ export class Terrain {
           if (list) list.push(d);
           else this.stamps.set(key, [d]);
           this.stampEntries++;
-          const c = this.chunks.get(key);
-          if (c) this.paintDecal(c.getContext('2d')!, world, d, cx * CHUNK, cy * CHUNK);
+          if (this.chunks.has(key)) this.wet.push({ d, key });
         }
       }
     }
     this.lastDecal = last;
+    this.paintWet(world);
+  }
+
+  /** Put waiting blood on the ground. Each splat repaints the walls and cars it
+      lies under, and a burst of kills used to do all of them in one frame. */
+  private paintWet(world: World): void {
+    // a long queue drains faster, so blood is never more than a blink late
+    const n = Math.min(this.wet.length, Math.max(this.stampsPerFrame, Math.ceil(this.wet.length / 6)));
+    for (let i = 0; i < n; i++) {
+      const { d, key } = this.wet[i];
+      const c = this.chunks.get(key);
+      if (c) this.paintDecal(c.getContext('2d')!, world, d, (key % 4096) * CHUNK, Math.floor(key / 4096) * CHUNK);
+    }
+    this.wet.splice(0, n);
   }
 
   private pruneStamps(decals: readonly Decal[]): void {
@@ -793,7 +911,8 @@ export class Terrain {
       g.beginPath();
       g.rect(d.x - reach - pad, d.y - reach - pad, (reach + pad) * 2, (reach + pad) * 2);
       g.clip();
-      this.streetShapes(g, world, d.x - reach - pad, d.y - reach - pad, d.x + reach + pad, d.y + reach + pad, false);
+      const shapes = this.streetShapes(g, world, d.x - reach - pad, d.y - reach - pad, d.x + reach + pad, d.y + reach + pad);
+      while (!shapes.next().done) { /* all of it, now */ }
     }
     g.restore();
   }
@@ -801,7 +920,8 @@ export class Terrain {
   /** Drop baked chunks (used when the world seed changes). */
   reset(): void {
     this.chunks.clear();
-    this.order.length = 0;
+    this.job = null;
+    this.wet.length = 0;
     this.stamps.clear();
     this.stampEntries = 0;
     this.seenDecals = new WeakSet<object>();

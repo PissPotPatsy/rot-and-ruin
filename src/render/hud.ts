@@ -5,6 +5,7 @@ import { DODGE_COST, WAVE_MODIFIERS, WEAPONS, flashlightLit, xpFor } from '../si
 import type { PlayerState, SimState, WeaponWall, World } from '../sim/types';
 import type { TouchUI } from '../input';
 import { dayPhase } from '../sim/state';
+import { canReach, isDown } from '../sim/revive';
 import { floorSwapUnder, magSize, nearestWall, swapTarget } from '../sim/act';
 import { hiddenAt, type RoomView } from './rooms';
 import { framesOverlap } from '../sim/geom';
@@ -322,12 +323,13 @@ export class Hud {
     this.drawWave(ctx, L, st);
     this.drawWallPrompts(ctx, L, st, self);
     if (view.showFps) this.drawFps(ctx, L, view);
-    this.drawCrosshair(ctx, L, me);
+    if (me.alive) this.drawCrosshair(ctx, L, me);
     if (st.players.length > 1) this.drawMate(ctx, L, st, me);
     if (view.touch) this.drawTouch(ctx, view.touch, st, self);
     if (st.players.length > 1) this.drawTags(ctx, L, st, view.cam);
     if (view.minimap) this.drawMinimap(ctx, L, st, world, me);
     this.drawBanner(ctx, L);
+    if (st.players.length > 1) this.drawDown(ctx, L, st, world, self);
     this.drawKillFeed(ctx, L);
     if (this.hint > 0) this.drawHint(ctx, L);
   }
@@ -503,7 +505,7 @@ export class Hud {
     ctx.textAlign = 'left';
     ctx.font = `800 10px ${MONO}`;
     ctx.fillStyle = p.alive ? AMBER : 'rgba(196,85,62,0.8)';
-    ctx.fillText(p.alive ? name : name + ' DOWN', x, y - 8);
+    ctx.fillText(p.alive ? name : isDown(p) ? `${name} DOWN  ${Math.ceil(p.downT ?? 0)}s` : name + ' DEAD', x, y - 8);
     this.bar(ctx, x, y, 118, 5, clamp(p.hp / p.maxHp, 0, 1), p.alive ? '#a8c07a' : BLOOD, 'rgba(255,255,255,0.08)');
     ctx.font = `700 9px ${MONO}`;
     ctx.fillStyle = DIM;
@@ -602,6 +604,8 @@ export class Hud {
 
   /** What a button says right now: its word, how it is lit, and how many are left. */
   private buttonLook(id: string, st: SimState, p: PlayerState): { tone: ButtonTone; label?: string; count?: number } {
+    // on the ground nothing works but the pause
+    if (!p.alive) return { tone: id === 'pause' ? 'on' : 'off' };
     switch (id) {
       case 'medkit': {
         // the same button opens, buys and swaps when something is underfoot
@@ -672,6 +676,52 @@ export class Hud {
     return c;
   }
 
+  /* ---------------- down and revive ---------------- */
+
+  /** One line that says what to do: to the one on the ground, and to the one
+      who can help. It sits high, clear of the fight and the thumbs. */
+  private drawDown(ctx: CanvasRenderingContext2D, L: HudLayout, st: SimState, world: World, self: PlayerState): void {
+    const mate = st.players[0] === self ? st.players[1] : st.players[0];
+    if (!mate) return;
+    let head = '';
+    let sub = '';
+    let ink = '#f0a08a';
+    if (isDown(self)) {
+      const who = 'P' + (mate.slot + 1);
+      const helped = self.reviveBy === mate.slot;
+      head = helped ? `${who} HAS YOU` : `YOU ARE DOWN  ${Math.ceil(self.downT ?? 0)}`;
+      sub = helped ? 'HOLD ON' : `${who} can pick you up`;
+      if (helped) ink = '#c4e69a';
+    } else if (self.alive && isDown(mate)) {
+      const who = 'P' + (mate.slot + 1);
+      if (mate.reviveBy === self.slot) {
+        head = `PICKING UP ${who}`;
+        sub = 'stay still';
+        ink = '#c4e69a';
+      } else {
+        head = `${who} IS DOWN  ${Math.ceil(mate.downT ?? 0)}`;
+        sub = canReach(world, self, mate) ? 'stand still to pick them up' : 'get to them';
+      }
+    } else return;
+    const y = L.h * (L.compact ? 0.24 : 0.2);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${L.compact ? 19 : 26}px ${DISPLAY}`;
+    const w = Math.max(ctx.measureText(head).width, 150) + 30;
+    ctx.fillStyle = 'rgba(8,8,7,0.62)';
+    ctx.fillRect(L.w / 2 - w / 2, y - 17, w, 44);
+    ctx.fillStyle = ink;
+    ctx.fillRect(L.w / 2 - w / 2, y - 17, w, 1.5);
+    ctx.fillText(head, L.w / 2, y);
+    ctx.font = `700 ${L.compact ? 10 : 12}px ${MONO}`;
+    ctx.fillStyle = 'rgba(236,232,214,0.86)';
+    ctx.fillText(sub, L.w / 2, y + 17);
+    ctx.restore();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+
   /* ---------------- player tags in co-op ---------------- */
 
   private drawTags(
@@ -679,10 +729,13 @@ export class Hud {
     cam: { x: number; y: number; zoom: number }
   ): void {
     for (const p of st.players) {
-      if (!p.alive) continue;
+      const down = isDown(p);
+      if (!p.alive && !down) continue;
       const x = (p.x - cam.x) * cam.zoom + L.w / 2;
       const y = (p.y - cam.y) * cam.zoom + L.h / 2;
-      const name = 'P' + (p.slot + 1);
+      const name = 'P' + (p.slot + 1) + (down ? ` ${Math.ceil(p.downT ?? 0)}s` : '');
+      // a fallen partner's marker is red and beats, so it is never just an arrow
+      const ink = down ? `rgba(240,96,68,${(0.75 + 0.25 * Math.sin(L.time * 7)).toFixed(2)})` : 'rgba(232,180,90,0.9)';
       const margin = 30;
       const inside = x > margin && x < L.w - margin && y > margin && y < L.h - margin;
       if (!inside) {
@@ -697,11 +750,13 @@ export class Hud {
         // walk the ray until it hits whichever screen edge comes first
         const t = Math.min(hw / Math.max(1e-4, Math.abs(ca)), hh / Math.max(1e-4, Math.abs(sa)));
         const ex = cx + ca * t;
-        const ey = cy + sa * t;
+        // on a phone the lower corners belong to the thumbs: keep the marker above them
+        const ey = Math.min(cy + sa * t, L.touch ? L.touch.frame.strip.y - 16 : Infinity);
         ctx.save();
         ctx.translate(ex, ey);
         ctx.rotate(a);
-        ctx.fillStyle = 'rgba(232,180,90,0.9)';
+        ctx.fillStyle = ink;
+        if (down) ctx.scale(1.5, 1.5);
         ctx.beginPath();
         ctx.moveTo(11, 0);
         ctx.lineTo(-5, -7);
@@ -709,10 +764,10 @@ export class Hud {
         ctx.closePath();
         ctx.fill();
         ctx.restore();
-        ctx.font = `800 9px ${MONO}`;
+        ctx.font = `800 ${down ? 12 : 9}px ${MONO}`;
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(232,180,90,0.9)';
-        ctx.fillText(name, ex - ca * 18, ey - sa * 18 + 3);
+        ctx.fillStyle = ink;
+        ctx.fillText(name, ex - ca * (down ? 34 : 18), ey - sa * (down ? 24 : 18) + 3);
         ctx.textAlign = 'left';
         continue;
       }
@@ -720,8 +775,9 @@ export class Hud {
       ctx.fillRect(x - 0.5, y - 34, 1, 10);
       ctx.font = `800 9px ${MONO}`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = p.slot === 0 ? 'rgba(233,228,213,0.75)' : 'rgba(232,180,90,0.9)';
-      ctx.fillText(name, x, y - 38);
+      ctx.fillStyle = down ? ink : p.slot === 0 ? 'rgba(233,228,213,0.75)' : 'rgba(232,180,90,0.9)';
+      // clear of the ring round a fallen survivor
+      ctx.fillText(name, x, y - (down ? 44 : 38));
       ctx.textAlign = 'left';
     }
   }
