@@ -463,8 +463,20 @@ export class Input {
     stick.dy = 0;
   }
 
+  /** Set once a page that embeds the game refuses controllers. */
+  private padsBlocked = false;
+
   private gamepad(): Gamepad | null {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    if (this.padsBlocked || !navigator.getGamepads) return null;
+    let pads: (Gamepad | null)[];
+    try {
+      pads = navigator.getGamepads();
+    } catch {
+      // A chat or file preview can forbid controllers, and asking then throws.
+      // The answer cannot change while the page is open, so ask once.
+      this.padsBlocked = true;
+      return null;
+    }
     for (const p of pads) {
       if (p && p.connected && p.mapping === 'standard') return p;
     }

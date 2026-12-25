@@ -8,7 +8,7 @@ import { UI } from './ui';
 import { makeRoomCode, normalizeCode, OnlineGuest, OnlineHost } from './net';
 import { GuestSmoother } from './smooth';
 import { STEP, ENEMIES, WAVE_MODIFIERS, WEAPONS } from './sim/config';
-import { restoreAmbient, createState as makeState, createHospitalState, createWalkinState, copyRunStats, getWorld, registerWorld, walkinStairSpawns } from './sim/state';
+import { restoreAmbient, createState as makeState, createHospitalState, createWalkinState, copyRunStats, getWorld, prepareWorld, registerWorld, walkinStairSpawns } from './sim/state';
 import { genWalkinFloor, walkinSeed } from './sim/walkin';
 import { spawnEnemy } from './sim/spawn';
 import { decodeHospitalSeed, FLOORS, isHospitalSeed, LOBBY_SPAWN, STAIRS_ARRIVAL, ELEVATOR_ARRIVAL, STREET_DOOR } from './sim/hospital';
@@ -24,6 +24,11 @@ import { drainEvents, step } from './sim/step';
 import type { EnemyKind, PlayerState, RoomZone, SimEvent, SimState, World, WorldTrigger } from './sim/types';
 
 type Mode = 'menu' | 'playing' | 'paused' | 'dead' | 'levelup' | 'waiting';
+
+const freshSeed = (): number => (Math.floor(Math.random() * 0xfffffff) ^ Date.now()) >>> 0;
+
+/** Time each frame gives to painting the ground ahead, in milliseconds. */
+const AHEAD_MS = 2;
 
 export class Game {
   private renderer: Renderer;
@@ -142,6 +147,7 @@ export class Game {
 
     this.applySettings(this.settings);
     this.renderer.touch = this.input.touch;
+    this.renderer.terrain.stampsPerFrame = 1;
     // one resize path. The observer catches anything that moves the canvas box
     // (rotation, a phone toolbar collapsing), the window event catches the rest,
     // and the loop compares devicePixelRatio for a DPR change with a fixed box.
@@ -222,6 +228,32 @@ export class Game {
 
   /* ---------------- lifecycle ---------------- */
 
+  /** The next run's town, built a house at a time while a menu is up. Building
+      it all on the tap held a slow phone still for about two seconds. */
+  private town: { seed: number; steps: Iterator<void>; done: boolean; wait: number } | null = null;
+
+  private menuDrew = false;
+
+  private readyTown(): void {
+    if (!this.town) {
+      const seed = freshSeed();
+      // let the menu appear and settle first
+      this.town = { seed, steps: prepareWorld(seed), done: false, wait: 20 };
+    }
+    const t = this.town;
+    if (t.done || t.wait-- > 0) return;
+    t.done = !!t.steps.next().done;
+  }
+
+  /** The seed for a new run, with whatever is left of its town built now. */
+  private nextTown(): number {
+    const t = this.town;
+    this.town = null;
+    if (!t) return freshSeed();
+    while (!t.done) t.done = !!t.steps.next().done;
+    return t.seed;
+  }
+
   private startRun(players: number): void {
     this.players = clamp(players, 1, 2);
     this.closeNetwork();
@@ -231,7 +263,7 @@ export class Game {
     this.local = 0;
     this.online = null;
     this.input.beginRun(this.players === 2);
-    this.seed = (Math.floor(Math.random() * 0xfffffff) ^ Date.now()) >>> 0;
+    this.seed = this.nextTown();
     this.world = getWorld(this.seed);
     this.state = makeState(this.seed, this.players);
     placeSurvivors(this.state, this.world);
@@ -509,7 +541,7 @@ export class Game {
     this.hospital = null;
     this.walkin = null;
     this.input.beginRun(false);
-    this.seed = (Math.floor(Math.random() * 0xfffffff) ^ Date.now()) >>> 0;
+    this.seed = this.nextTown();
     this.world = getWorld(this.seed);
     this.state = makeState(this.seed, 2);
     placeSurvivors(this.state, getWorld(this.seed));
@@ -857,10 +889,15 @@ export class Game {
     else if (this.mode === 'menu') {
       // the backdrop drifts slowly behind a blurred overlay: 30 Hz reads the same
       this.menuT += dt;
-      if (this.menuT >= 1 / 30) {
+      // on a slow phone every frame is due a drawing: take turns, or the next
+      // town would never be built
+      const turn = this.menuDrew && !this.town?.done;
+      this.menuDrew = false;
+      if (this.menuT >= 1 / 30 && !turn) {
+        this.menuDrew = true;
         this.renderer.renderMenu(this.world, this.menuT);
         this.menuT = 0;
-      }
+      } else this.readyTown();
     } else if (this.stillDirty) {
       // paused, dead, level-up, waiting: the renderer is called with dt 0, so
       // the frame cannot change. Draw it once instead of 60 times a second.
@@ -870,6 +907,7 @@ export class Game {
       this.renderer.render(this.state, this.world, p, this.settings, 0, rawDt, eyes,
         p.alive ? p : undefined);
     }
+    if (this.mode === 'dead') this.readyTown();
     // the menu theme on the title and after a death; in a run, the game theme
     // comes back every few minutes and the clock waits while paused
     this.audio.music(this.mode === 'menu' || this.mode === 'dead' ? 'menu'
@@ -1005,6 +1043,7 @@ export class Game {
     // camera to whoever is still standing without a second copy of that rule here
     this.renderer.render(st, this.world, p, this.settings, dt, frameDt, eyes,
       p.alive ? p : undefined);
+    this.renderer.prepare(this.world, AHEAD_MS);
   }
 
   /** The craft bench: its key opens and closes a panel on this phone only.
@@ -1082,6 +1121,7 @@ export class Game {
     this.renderer.pointerWorld = this.input.pointerWorld(this.renderer.camX, this.renderer.camY, this.renderer.zoom);
     this.renderer.render(st, this.world, p, this.settings, dt, frameDt, undefined,
       p.alive ? p : undefined);
+    this.renderer.prepare(this.world, AHEAD_MS);
   }
 
   /** The survivors whose eyes can open a room on this screen. */
@@ -1233,6 +1273,10 @@ export class Game {
       if (e.kind !== 'smoke' && close(e.x, e.y, 620)) this.haptics.play('blast');
     } else if (e.t === 'slam') {
       if (close(e.x, e.y, 460)) this.haptics.play('blast');
+    } else if (e.t === 'down') {
+      this.haptics.play(e.player === p.slot ? 'death' : 'blast');
+    } else if (e.t === 'revive') {
+      this.haptics.play('level');
     } else if (e.t === 'wave') {
       if (e.boss) this.haptics.play('boss');
     }

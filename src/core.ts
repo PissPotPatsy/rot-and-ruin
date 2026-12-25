@@ -299,6 +299,9 @@ export interface RunPartnerSave {
   medkits?: number;
   /** false when player two was down; absent in older saves means alive */
   alive?: boolean;
+  /** co-op: seconds left on the ground, and how many falls so far */
+  downT?: number;
+  downs?: number;
   /** optional so partner saves made before position persistence still load */
   x?: number;
   y?: number;
