@@ -9,6 +9,7 @@ import { tickPhase } from './state';
 import { updateSurvivors } from './survivors';
 import { updateSearch } from './craft';
 import { updateBarricades } from './barricade';
+import { updateRevive } from './revive';
 
 const FLOW_INTERVAL = 0.22;
 
@@ -48,6 +49,9 @@ export function step(st: SimState, world: World, inputs: PlayerInput[], dt = STE
     }
     stepPlayer(st, world, p, input, dt);
   }
+
+  // standing still beside a fallen partner picks them up
+  updateRevive(st, world, dt);
 
   // standing still beside furniture goes through it
   updateSearch(st, world, dt);

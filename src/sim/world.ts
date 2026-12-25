@@ -1,7 +1,7 @@
 import { circleRect, clamp, dist, mulberry32, rectsOverlap } from '../core';
 import { perf } from './perf';
 import { aabbOfObb, circleHitsFrame, cornersOf, frameSegDist, framesOverlap, insideRect, isRotated, rotateAround, rotateRectAround } from './geom';
-import { carveBuildingInteriors } from './buildings';
+import { carveSteps } from './buildings';
 import { CELL, WORLD_H, WORLD_W } from './config';
 import { FURNITURE_KINDS } from './furniture';
 import type {
@@ -427,6 +427,15 @@ export const TOWN_HOUSES: TownSpec[] = [
 ];
 
 export function genWorld(seed: number): World {
+  const steps = worldSteps(seed);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** A town in pieces, one building at a time; see `carveSteps`. */
+export function* worldSteps(seed: number): Generator<void, World> {
   const rand = mulberry32(seed ^ 0x9e3779b9);
   const roads = TOWN_ROADS;
   const rects: WorldRect[] = [];
@@ -1012,7 +1021,7 @@ export function genWorld(seed: number): World {
   // Building interiors get their own seeded stream: house-lot edits cannot
   // reshuffle shop furniture or feeding evidence.
   const carveRand = mulberry32((seed ^ 0x6d2b79f5) >>> 0);
-  const carved = carveBuildingInteriors({ rects, circles, props, labels, lamps, wallMarks }, carveRand);
+  const carved = yield* carveSteps({ rects, circles, props, labels, lamps, wallMarks }, carveRand);
   // Turn each rotated house's local yard, garden, fence, planters and mailbox
   // with the same frame the carver used for its walls, door and rooms.
   for (const s of placedHouses) {

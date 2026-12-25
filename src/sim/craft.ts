@@ -161,7 +161,9 @@ export function updateSearch(st: SimState, world: World, dt: number): void {
   for (const p of st.players) {
     p.lootT = Math.max(0, (p.lootT ?? 0) - dt);
     if (!p.alive) continue;
-    const slow = Math.hypot(p.vx, p.vy) < 45 && p.dodgeT <= 0 && p.reloading <= 0;
+    // hands busy with a fallen partner do not go through drawers as well
+    const helping = st.players.some((q) => !q.alive && (q.downT ?? 0) > 0 && q.reviveBy === p.slot);
+    const slow = !helping && Math.hypot(p.vx, p.vy) < 45 && p.dodgeT <= 0 && p.reloading <= 0;
     let near: Searchable | null = null;
     let nd = REACH;
     const list = grid.get(Math.floor(p.y / GCELL) * 4096 + Math.floor(p.x / GCELL));

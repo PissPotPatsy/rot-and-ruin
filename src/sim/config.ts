@@ -59,6 +59,21 @@ export const DODGE_COST = 24;
 export const DODGE_SPEED = 640;
 export const DODGE_IFRAMES = 0.3;
 
+/** Co-op: seconds a fallen survivor has left the first time they go down.
+    Each fall in a run leaves less, so a revive buys a chance, not a habit. */
+export const DOWN_TIME = 20;
+export const DOWN_LESS = 5;
+export const DOWN_MIN = 8;
+export function downLimit(downs: number): number {
+  return Math.max(DOWN_MIN, DOWN_TIME - DOWN_LESS * Math.max(0, downs - 1));
+}
+/** Standing still this long beside them picks them up, at this share of health. */
+export const REVIVE_TIME = 2.5;
+export const REVIVE_RANGE = 56;
+export const REVIVE_HP = 0.35;
+/** A hit on the helper costs this many seconds of the work done. */
+export const REVIVE_SETBACK = 0.5;
+
 export const SPRINT_MUL = 1.5;
 export const STAMINA_DRAIN = 26;
 export const STAMINA_REGEN = 20;
@@ -111,13 +126,14 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   smg: {
     id: 'smg', name: 'SCRAP SMG', short: 'SMG', key: '2',
     mag: 32, reserveMax: 960, box: 120, reload: 1.55, cd: 0.062,
-    dmg: 13, pellets: 1, spread: 0.062, speed: 1200, life: 0.78, pierce: 0,
+    dmg: 18, pellets: 1, spread: 0.062, speed: 1200, life: 0.78, pierce: 0,
     shake: 1.2, noise: 840, auto: true, color: '#e0c98a'
   },
   shotgun: {
     id: 'shotgun', name: 'PUMP SHOTGUN', short: 'SHOTGUN', key: '3',
-    mag: 6, reserveMax: 240, box: 24, reload: 2.1, cd: 0.8,
-    dmg: 14, pellets: 8, spread: 0.17, speed: 1080, life: 0.44, pierce: 0,
+    mag: 6, reserveMax: 240, box: 24, reload: 1.9, cd: 0.72,
+    // buckshot goes on through two bodies: this is the gun for a crowd
+    dmg: 18, pellets: 8, spread: 0.17, speed: 1080, life: 0.44, pierce: 2,
     shake: 6.2, noise: 1320, auto: false, color: '#e2b47a'
   },
   rifle: {
