@@ -3,6 +3,7 @@ import { AudioBus, STATE_CUE_INTERVAL, nearGainForEvent, panForEvent } from './a
 import { ambientPartnerStep, enterCoopRun, type CoopState } from './coop';
 import { Input } from './input';
 import { Renderer } from './render/renderer';
+import { FramePacer, goFullscreen, Haptics, KeepAwake } from './phone';
 import { UI } from './ui';
 import { makeRoomCode, normalizeCode, OnlineGuest, OnlineHost } from './net';
 import { GuestSmoother } from './smooth';
@@ -110,6 +111,9 @@ export class Game {
   private prevMode: Mode = 'menu';
   /** one bound RAF callback for the life of the game, not one closure a frame */
   private readonly frame = (now: number): void => this.loop(now);
+  private pacer = new FramePacer();
+  private haptics = new Haptics();
+  private awake = new KeepAwake();
 
   constructor() {
     const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -119,18 +123,18 @@ export class Game {
     this.meta = loadMeta();
 
     this.ui = new UI({
-      play: (n) => this.startRun(n),
-      continueRun: () => this.continueRun(),
+      play: (n) => { this.takeScreen(); this.startRun(n); },
+      continueRun: () => { this.takeScreen(); this.continueRun(); },
       resume: () => this.resume(),
       abandon: () => this.abandon(),
-      retry: () => this.retry(),
+      retry: () => { this.takeScreen(); this.retry(); },
       title: () => this.toTitle(),
       perk: (id) => this.pickPerk(id),
       settingsChanged: (s) => this.applySettings(s),
       wipe: () => this.wipe(),
       modal: (on) => this.input.setModal(on),
-      onlineHost: () => this.hostOnline(),
-      onlineJoin: (code) => this.joinOnline(code),
+      onlineHost: () => { this.takeScreen(); this.hostOnline(); },
+      onlineJoin: (code) => { this.takeScreen(); this.joinOnline(code); },
       onlineStart: () => this.startOnlineHost(),
       onlineLeave: () => this.onlineLeave(),
       ui: () => this.audio.playDirect('ui')
@@ -146,6 +150,7 @@ export class Game {
     new ResizeObserver(() => this.syncViewport()).observe(canvas);
 
     this.input.onPause = () => this.togglePause();
+    this.input.onButton = () => this.haptics.play('tap');
     // the screens advertise these keys, so they have to work
     window.addEventListener('keydown', (ev) => {
       if (ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -197,9 +202,15 @@ export class Game {
     Object.assign(g, {
       audio, state, world, coop,
       growlT: 999, heartT: 0, breathT: 0, stepT: 999, step2T: 0, doorT: 0, indoor: false, zone: 'street',
-      enemyStates: new Map(), stateCueT: 0, smoother: new GuestSmoother(), netEvents: [], lureT: 0, survivorSeen: new Map()
+      enemyStates: new Map(), stateCueT: 0, smoother: new GuestSmoother(), netEvents: [], lureT: 0, survivorSeen: new Map(),
+      haptics: new Haptics()
     });
     return g;
+  }
+
+  /** Inside a tap that starts a run: full screen and sideways, on Android. */
+  private takeScreen(): void {
+    if (this.settings.fullscreen && this.input.touch.enabled) goFullscreen();
   }
 
   private syncViewport(): void {
@@ -744,6 +755,7 @@ export class Game {
   private applySettings(s: Settings): void {
     this.settings = { ...s };
     this.input.aimOnly = s.autoFire;
+    this.haptics.enabled = s.haptics;
     saveSettings(this.settings);
     this.audio.setEnabled(this.settings.sound);
     this.audio.setVolume(this.settings.volume);
@@ -814,6 +826,7 @@ export class Game {
     this.input.consumePresses();
     this.remote2 = { ...this.remote2, presses: 0 };
     const p = this.state.players[card.slot];
+    this.haptics.play('level');
     this.ui.showLevelUp(card.options, p ? p.level : 1, (id) => this.pickPerk(id));
   }
 
@@ -823,10 +836,18 @@ export class Game {
     // dragging the window to a 2x monitor changes the DPR without resizing the
     // box, and no window event fires: notice it here and rebuild the buffer
     if (this.renderer.deviceRatio !== (window.devicePixelRatio || 1)) this.syncViewport();
+    // a 120 Hz phone would draw every picture twice: skip the refreshes between
+    if (this.renderer.phone && !this.pacer.shouldDraw(now)) {
+      requestAnimationFrame(this.frame);
+      return;
+    }
     const t = now / 1000;
     const rawDt = this.last === 0 ? 1 / 60 : t - this.last;
     this.last = t;
-    const dt = clamp(rawDt, 0, 0.1);
+    const dt = clamp(this.pacer.steady(rawDt), 0, 0.1);
+    // two thumbs keep a phone awake, but a partner picking an upgrade or a lobby
+    // does not, and a phone that locks drops the link
+    this.awake.set(this.online !== null || this.mode === 'playing' || this.mode === 'levelup');
     if (this.mode !== this.prevMode) {
       this.prevMode = this.mode;
       this.stillDirty = true;
@@ -904,7 +925,8 @@ export class Game {
     // a press fires once per press: only the first step of a frame sees it. The
     // stripped copy is built once per frame, not once per fixed step.
     let held: InputState[] | null = null;
-    while (this.acc >= STEP && steps < 6) {
+    // the hair of slack keeps rounding from turning one step into none
+    while (this.acc >= STEP - 1e-7 && steps < 6) {
       if (steps === 0) {
         step(st, this.world, inputs, STEP);
       } else {
@@ -1200,6 +1222,22 @@ export class Game {
     this.audio.setDread(clamp(st.darkness * 0.7 + (1 - hpFrac) * 0.4, 0, 1));
   }
 
+  /** What this phone's survivor would feel, as a buzz in the hand. */
+  private feel(e: SimEvent, p: PlayerState): void {
+    const close = (x: number, y: number, r: number): boolean => Math.hypot(x - p.x, y - p.y) < r;
+    if (e.t === 'hurt') {
+      if (e.player === p.slot) this.haptics.play('hurt');
+    } else if (e.t === 'shot') {
+      if (!e.npc && e.player === p.slot && e.weapon === 'shotgun') this.haptics.play('shotgun');
+    } else if (e.t === 'explode') {
+      if (e.kind !== 'smoke' && close(e.x, e.y, 620)) this.haptics.play('blast');
+    } else if (e.t === 'slam') {
+      if (close(e.x, e.y, 460)) this.haptics.play('blast');
+    } else if (e.t === 'wave') {
+      if (e.boss) this.haptics.play('boss');
+    }
+  }
+
   private react(events: SimEvent[]): void {
     const st = this.state;
     const p = st.players[this.local] ?? st.players[0];
@@ -1208,6 +1246,7 @@ export class Game {
       const near = 'x' in e ? nearGainForEvent(e.x - p.x, e.y - p.y) : 1;
       // one central cue table covers every event, including cash and over
       this.audio.playEvent(e, pan, near);
+      this.feel(e, p);
       if (e.t === 'kill') {
         this.renderer.hud.addKill(ENEMIES[e.kind].name);
       } else if (e.t === 'wave') {
@@ -1224,6 +1263,7 @@ export class Game {
     const st = this.state;
     const p = st.players[this.local] ?? st.players[0];
     this.mode = 'dead';
+    this.haptics.play('death');
     this.audio.stopBed();
     // the solo and host paths pass their final events through react first; a
     // reconnect has no packet, so the fallback fills only the missing cues

@@ -192,6 +192,10 @@ export interface Settings {
   fps: boolean;
   /** fire or swing on your own when you face a zombie in range */
   autoFire: boolean;
+  /** Android phones buzz on hits, blasts and the boss */
+  haptics: boolean;
+  /** Android browsers go full screen and sideways when a run starts */
+  fullscreen: boolean;
 }
 
 export interface Meta {
@@ -215,7 +219,9 @@ export const DEFAULT_SETTINGS: Settings = {
   numbers: true,
   minimap: true,
   fps: false,
-  autoFire: true
+  autoFire: true,
+  haptics: true,
+  fullscreen: true
 };
 
 function readJSON<T>(key: string): T | null {
@@ -247,6 +253,8 @@ export function loadSettings(): Settings {
     if (typeof s.minimap === 'boolean') out.minimap = s.minimap;
     if (typeof s.fps === 'boolean') out.fps = s.fps;
     if (typeof s.autoFire === 'boolean') out.autoFire = s.autoFire;
+    if (typeof s.haptics === 'boolean') out.haptics = s.haptics;
+    if (typeof s.fullscreen === 'boolean') out.fullscreen = s.fullscreen;
   }
   return out;
 }

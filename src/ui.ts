@@ -65,6 +65,9 @@ export class UI {
       confirm: $('#confirm')
     };
 
+    // a touch phone gets its own manual, options and co-op screen
+    document.body.classList.toggle('touch', window.matchMedia('(pointer: coarse)').matches);
+
     document.addEventListener('click', (e) => {
       const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
       if (!el) return;
@@ -88,6 +91,8 @@ export class UI {
         else if (key === 'minimap') this.settingsBuffered.minimap = v === 'on';
         else if (key === 'autoFire') this.settingsBuffered.autoFire = v === 'on';
         else if (key === 'fps') this.settingsBuffered.fps = v === 'on';
+        else if (key === 'haptics') this.settingsBuffered.haptics = v === 'on';
+        else if (key === 'fullscreen') this.settingsBuffered.fullscreen = v === 'on';
         this.handlers.ui();
         this.syncSettings(this.settingsBuffered);
         this.handlers.settingsChanged(this.settingsBuffered);
