@@ -39,8 +39,9 @@ const R = 14;
 /** Per gun: seconds between shots and the share of a player's damage. */
 const FIRE: Partial<Record<WeaponId, { cd: number; dmg: number }>> = {
   pistol: { cd: 0.5, dmg: 0.75 },
-  smg: { cd: 0.14, dmg: 0.7 },
-  shotgun: { cd: 1.0, dmg: 0.7 },
+  // the players' SMG and shotgun hit harder now; a follower's share does not
+  smg: { cd: 0.14, dmg: 0.7 * 13 / 18 },
+  shotgun: { cd: 1.0, dmg: 0.7 * 14 / 18 },
   rifle: { cd: 1.1, dmg: 0.8 }
 };
 
@@ -176,7 +177,8 @@ export function updateSurvivors(st: SimState, world: World, dt: number): void {
     s.recoil = Math.max(0, s.recoil - dt * 6);
 
     // a leader who is gone leaves its follower to hold where it stands
-    if (s.leader >= 0 && !st.players[s.leader]?.alive) {
+    // (a leader who is only down may get up again: stay with them)
+    if (s.leader >= 0 && !st.players[s.leader]?.alive && !((st.players[s.leader]?.downT ?? 0) > 0)) {
       s.leader = -1;
       s.homeX = s.x;
       s.homeY = s.y;
@@ -315,7 +317,7 @@ function fire(st: SimState, s: Survivor, a: number, world: World): void {
       x: s.x + Math.cos(aa) * 20, y: s.y + Math.sin(aa) * 20,
       px: s.x, py: s.y,
       vx: Math.cos(aa) * def.speed, vy: Math.sin(aa) * def.speed,
-      life: def.life, dmg: def.dmg * f.dmg, pierce: def.pierce, hitIds: [], owner, r: 3, trail: 0
+      life: def.life, dmg: def.dmg * f.dmg, pierce: s.weapon === 'shotgun' ? 0 : def.pierce, hitIds: [], owner, r: 3, trail: 0
     });
   }
   addEvent(st, { t: 'shot', x: s.x, y: s.y, a, weapon: s.weapon, player: -1, npc: true });

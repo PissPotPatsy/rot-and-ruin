@@ -155,8 +155,9 @@ export const INTEREST_R = 1800;
 export function hostSnapshot(st: SimState): SimState {
   const base = { ...st, flow: EMPTY_BYTES, flow2: undefined, decals: st.decals.slice(st.ambient ?? 0) };
   const g = st.players[1];
-  // a dead guest watches the host, so it gets the whole picture
-  if (!g || !g.alive) return base;
+  // a dead guest watches the host, so it gets the whole picture; one who is
+  // only down still looks out from where they fell
+  if (!g || (!g.alive && !((g.downT ?? 0) > 0))) return base;
   const r2 = INTEREST_R * INTEREST_R;
   const near = (x: number, y: number): boolean => (x - g.x) * (x - g.x) + (y - g.y) * (y - g.y) < r2;
   return {

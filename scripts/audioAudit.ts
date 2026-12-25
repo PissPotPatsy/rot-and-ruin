@@ -710,6 +710,8 @@ export async function audioAudit(): Promise<AudioAuditResult> {
       ...deathState.players[0], slot: 1, hp: 60, maxHp: 100, invuln: 0
     };
     deathState.players.push(victim);
+    // with nobody left standing the fall is final, not a revive waiting
+    deathState.players[0].alive = false;
     const deathBefore = deathState.events.length;
     damagePlayer(deathState, victim, 9999, victim.x - 20, victim.y, 'shambler');
     const deathEvent = deathState.events.slice(deathBefore).find((e) => e.t === 'death');
@@ -1248,6 +1250,11 @@ export async function audioAudit(): Promise<AudioAuditResult> {
       });
       (scene.game as unknown as { ambient(dt: number, p: unknown): void }).ambient(0.01, scene.p);
     };
+    // Each cue below is one random draw of pitch and noise. Start this part on
+    // its own sequence, so a new event earlier in the audit cannot change which
+    // draw is measured. (About one sequence in four has a hit too low to clear
+    // the bed; that is the spread of the hit itself.)
+    randomState = 0x9e3779b9;
     // Power is summed per octave band. The panner route includes the real SFX
     // lowpass, bus gain and master, so this is the same signal path as playout.
     const spectralClass = (

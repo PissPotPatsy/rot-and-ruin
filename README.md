@@ -15,6 +15,8 @@ works offline.
 2. The other types it under **Join a night** and taps **Join**.
 3. The host taps **Start the night**.
 
+If your partner goes down, get to them and stand still to pick them up.
+
 Co-op needs internet and works best on Wi-Fi.
 
 ## Controls

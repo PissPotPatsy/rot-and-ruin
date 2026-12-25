@@ -302,6 +302,51 @@ Not changed: no rule, number or co-op message. Phones only gained the flashlight
 press that keyboards already sent.
 
 `python3 -I scripts/phone-check.py dist/index.html` checks all of this in Chrome.
+`python3 -I scripts/embed-check.py dist/index.html` plays it inside a locked-down
+frame, as chat and file previews do. Asking for controllers throws there, which
+used to stop the game loop; the game now carries on without them.
+
+## Revive and guns (2026-12-25)
+
+Reviving (`src/sim/revive.ts`)
+- In co-op, zero health is a fall while a partner stands. The first fall leaves
+  20 s, the next 15, then 10, then 8. Standing still beside them for 2.5 s gets
+  them up at 35% health with 2 s of grace. The clock waits while someone helps,
+  a hit on the helper costs half a second of the work, and walls block it.
+- Out of time: the old ending, that survivor is out for the run. Both down, or
+  alone: the run is over, as before.
+- The horde ignores a body on the ground and turns on whoever is standing.
+- A fall carries through a lift and a save on the same clock. An old guest
+  build still plays with a new host, but has no picture for a fall.
+- Bot pairs over 30 runs: runs got no longer. A helper who was healthy and near
+  saved the partner about one time in four.
+
+Guns
+- The free pistol beat both bought guns. SMG damage 13 to 18. Shotgun 14 to 18 a
+  pellet, 0.80 to 0.72 s between shots, 2.1 to 1.9 s reload, and buckshot goes
+  through two bodies. Prices, noise and followers' damage are unchanged.
+- Kills a minute, wave 1 / 8 / 15, a steady stream of shamblers: pistol
+  98 / 47 / 24, SMG 134 / 61 / 37, shotgun 154 / 80 / 58, rifle 244 / 129 / 75.
+  Against one target the shotgun is still the weakest.
+
+## Smoothness pass (2026-12-25)
+
+- Shadows: each wall edge is tried only on the rays between its two ends, not on
+  all of them. Same numbers, about 13 times faster. The outline handed to the
+  canvas drops points on a straight line (within 0.01 px).
+- Ground: a chunk is made ahead of the camera in slices of at most 2 ms a frame
+  (`Terrain.prepare`). It used to be made whole in the frame it scrolled into
+  view. The farthest chunk is dropped, not the oldest.
+- Blood: one splat a frame (a long queue drains faster) instead of all at once.
+- The next town is built a house at a time on the title and game-over screens
+  (`prepareWorld`), so tapping Play no longer waits for all of it.
+- Fixed on the way: paving was painted over blood in the town square, car parks
+  and garden paths, and blood in a room vanished when its ground was made again.
+  Floors now go first, then blood, then everything else.
+- Tried and dropped: adding the lamp glows up on a half-size layer. It measured
+  slower and changed the picture.
+- `scripts/smoothAudit.ts` (in the `features` gate) holds each of these to the
+  same result as doing the work all at once.
 
 ## Checks
 

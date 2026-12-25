@@ -6,7 +6,7 @@ import {
   CRIT_BASE, CRIT_MUL, DODGE_COOLDOWN, DODGE_COST, DODGE_IFRAMES, DODGE_SPEED,
   BALLBAG_BURST, DODGE_TIME, ENEMIES, FLARE_LIFE, FLARE_MAX, FLARE_SPEED, LURE_LIFE, LURE_MAX, PERKS, PLAYER_R, SPRINT_MUL,
   STAMINA_DRAIN, STAMINA_REGEN, STAMINA_WAIT, VICTIM_TURN_DELAY, WEAPONS, WEAPON_ORDER, WORLD_H, WORLD_W, xpFor,
-  FIRE_DPS, FIRE_LIFE, FIRE_PLAYER_SHARE, FIRE_R, SKITTER_COVER_T
+  FIRE_DPS, FIRE_LIFE, FIRE_PLAYER_SHARE, FIRE_R, REVIVE_SETBACK, SKITTER_COVER_T, downLimit
 } from './config';
 import type {
   FloorWeapon, WeaponSlot, Crate, EnemyState, ExplodeSource, GrenadeKind, ImpactMaterial, PickupKind, PlayerInput, PlayerState, SimState, WeaponId, WeaponWall, World
@@ -365,6 +365,10 @@ export function damagePlayer(
   p.invuln = 0.32;
   p.hitFlash = 1;
   if (kind) p.lastHit = kind;
+  // a hit shakes the hands of whoever is picking a partner up
+  for (const q of st.players) {
+    if (!q.alive && q.reviveT && q.reviveBy === p.slot) q.reviveT = Math.max(0, q.reviveT - REVIVE_SETBACK);
+  }
   const world = getWorld(st.seed);
   // The killing blow knocks the body back. Remember the room it died in so a
   // doorway knockback cannot push it out and skip its dressing and turn record.
@@ -380,9 +384,30 @@ export function damagePlayer(
     p.hp = 0;
     p.alive = false;
     p.dodgeT = 0;
+    p.reviveT = 0;
+    p.reviveBy = -1;
+    if (st.players.some((q) => q.alive)) {
+      // a partner is still up: this is a fall, not yet the end
+      if (deathRoom && !roomAt(world, p.x, p.y)) {
+        // the blow must not leave them half through the doorway they fell by
+        const q = clampInside(deathRoom, p.x, p.y, p.r + 2);
+        p.x = q.x;
+        p.y = q.y;
+        resolveCircle(world, p);
+      }
+      p.downs = (p.downs ?? 0) + 1;
+      p.downT = downLimit(p.downs);
+      p.reloading = 0;
+      p.reloadTotal = 0;
+      addEvent(st, { t: 'down', x: p.x, y: p.y, player: p.slot, secs: p.downT });
+      return;
+    }
+    p.downT = 0;
     if (kind) spillVictimAftermath(st, p, world, deathRoom);
     addEvent(st, { t: 'death', x: p.x, y: p.y, player: p.slot });
     if (st.players.every((q) => !q.alive)) {
+      // nobody is left to reach a partner already on the ground
+      for (const q of st.players) q.downT = 0;
       st.over = true;
       addEvent(st, { t: 'over' });
     }

@@ -3481,7 +3481,21 @@ export function coopResumeCheck(): boolean {
     // the HUD must show the downed partner, not a revived one
     const downCtx = textContext();
     hud.draw(downCtx.ctx, downed, getWorld(seed), downed.players[0], view);
-    return downCtx.texts.some((t) => t.includes('P2 DOWN'));
+    if (!downCtx.texts.some((t) => t.includes('P2 DEAD'))) return false;
+
+    // one who can still be saved keeps the clock through a save, and the HUD
+    // says so instead of calling them dead
+    p2.downT = 12;
+    p2.downs = 1;
+    persistRun(st);
+    const hurtSave = readRun();
+    if (!hurtSave) return false;
+    const waiting = resumeRun(hurtSave);
+    const wp = waiting.players[1];
+    if (wp.alive || wp.downT !== 12 || wp.downs !== 1) return false;
+    const waitCtx = textContext();
+    hud.draw(waitCtx.ctx, waiting, getWorld(seed), waiting.players[0], view);
+    return waitCtx.texts.some((t) => t.includes('P2 DOWN'));
   } finally {
     clearRun();
   }
@@ -3775,6 +3789,8 @@ export async function audioCheck(): Promise<boolean> {
       gib: { t: 'gib', x: 0, y: 0, r: 20 },
       summon: { t: 'summon', x: 0, y: 0 },
       spit: { t: 'spit', x: 0, y: 0, a: 0 },
+      down: { t: 'down', x: 0, y: 0, player: 0, secs: 20 },
+      revive: { t: 'revive', x: 0, y: 0, player: 0 },
       death: { t: 'death', x: 0, y: 0, player: 0 },
       over: { t: 'over' }
     };

@@ -2,7 +2,7 @@ import { restoreBarricades } from './barricade';
 import { GUN_SLOTS } from './act';
 import { clamp, writeRun } from '../core';
 import type { RunPartnerSave, RunPendingSave, RunSave, RunWeaponSave } from '../core';
-import { ENEMIES, FLARE_MAX, LURE_MAX, PERKS_BY_ID, WEAPONS, WORLD_H, WORLD_W } from './config';
+import { DOWN_TIME, ENEMIES, FLARE_MAX, LURE_MAX, PERKS_BY_ID, WEAPONS, WORLD_H, WORLD_W } from './config';
 import { applySoldWalls, createState, getWorld, starterArsenal, tickPhase } from './state';
 import type { PlayerState, SimState, WeaponSlot } from './types';
 
@@ -23,6 +23,8 @@ export function capturePartner(st: SimState): RunPartnerSave | undefined {
     stamina: p.stamina,
     medkits: p.medkits,
     alive: p.alive,
+    downT: p.downT || undefined,
+    downs: p.downs || undefined,
     x: p.x,
     y: p.y,
     flares: p.flares,
@@ -216,6 +218,8 @@ export function restorePartner(p: PlayerState, save?: RunPartnerSave): void {
   p.flares = clamp(Math.floor(Number.isFinite(save.flares) ? save.flares! : p.flares), 0, FLARE_MAX);
   if (Number.isFinite(save.lures)) p.lures = clamp(Math.floor(save.lures!), 0, LURE_MAX);
   restoreMats(p, save.mats, save.nailBat);
+  if (Number.isFinite(save.downs)) p.downs = clamp(Math.floor(save.downs!), 0, 99);
+  if (!p.alive && Number.isFinite(save.downT)) p.downT = clamp(save.downT!, 0, DOWN_TIME);
   if (!p.alive) p.hp = 0;
   else p.hp = Math.max(1, p.hp);
 }

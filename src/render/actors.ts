@@ -61,7 +61,81 @@ function shadow(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number,
 
 /* ---------------- player ---------------- */
 
+/** A survivor on the ground: face down, one arm still reaching. */
+function drawDowned(ctx: CanvasRenderingContext2D, p: PlayerState, time: number): void {
+  const reach = Math.sin(time * 1.7) * 1.6;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.angle);
+  ctx.fillStyle = 'rgba(70,10,8,0.62)';
+  ctx.beginPath();
+  ctx.ellipse(-3, 2, 25, 17, 0.2, 0, TAU);
+  ctx.fill();
+  ctx.scale(1.16, 1.16);
+  ctx.lineCap = 'round';
+  // legs trail behind, one bent
+  ctx.strokeStyle = JEANS;
+  ctx.lineWidth = 6.4;
+  ctx.beginPath();
+  ctx.moveTo(-8, -3.4);
+  ctx.lineTo(-22, -5.4);
+  ctx.moveTo(-8, 3.6);
+  ctx.lineTo(-15, 9);
+  ctx.lineTo(-21, 6);
+  ctx.stroke();
+  ctx.strokeStyle = '#16181a';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(-23, -5.5);
+  ctx.lineTo(-25, -5.7);
+  ctx.moveTo(-22, 5.6);
+  ctx.lineTo(-24, 4.8);
+  ctx.stroke();
+  // the arm that reaches, and the one pinned under
+  ctx.strokeStyle = JACKET;
+  ctx.lineWidth = 4.8;
+  ctx.beginPath();
+  ctx.moveTo(4, -6.5);
+  ctx.lineTo(13, -9.5);
+  ctx.lineTo(20 + reach, -8);
+  ctx.moveTo(3, 7);
+  ctx.lineTo(8, 11.5);
+  ctx.stroke();
+  ctx.fillStyle = SKIN;
+  ctx.beginPath();
+  ctx.arc(22 + reach, -7.8, 2.6, 0, TAU);
+  ctx.arc(9.4, 12.4, 2.4, 0, TAU);
+  ctx.fill();
+  // back and pack
+  ctx.fillStyle = JACKET;
+  ctx.beginPath();
+  ctx.ellipse(-1.5, 0, 12, 8.8, 0, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(9,11,8,0.65)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = '#2f3626';
+  ctx.beginPath();
+  ctx.ellipse(-4, 0.6, 7, 6, 0, 0, TAU);
+  ctx.fill();
+  // head, turned to one side
+  ctx.fillStyle = SKIN_DARK;
+  ctx.beginPath();
+  ctx.ellipse(12.4, 1.6, 5.8, 5.4, 0, 0, TAU);
+  ctx.fill();
+  // a mop of dark hair is all that shows from above
+  ctx.fillStyle = '#2a211a';
+  ctx.beginPath();
+  ctx.ellipse(11.4, 1, 5.2, 5, 0, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
 export function drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerState, time: number): void {
+  if (!p.alive) {
+    drawDowned(ctx, p, time);
+    return;
+  }
   const flick = p.invuln > 0 && p.invuln > 0.06 && Math.floor(time * 22) % 2 === 0;
   shadow(ctx, p.x, p.y, 15, 9, 0.45);
 

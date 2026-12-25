@@ -12,6 +12,7 @@ import { PLAYER_R, STEP, TURN_RISE, VICTIM_TURN_DELAY } from '../src/sim/config'
 import { createState, getWorld } from '../src/sim/state';
 import { drainEvents, step } from '../src/sim/step';
 import { damagePlayer } from '../src/sim/act';
+import { bleedOut, isDown } from '../src/sim/revive';
 import { spawnEnemy } from '../src/sim/spawn';
 import { ENEMY_AI } from '../src/sim/lifecycle';
 import {
@@ -636,6 +637,7 @@ function killVictim(
 ): SimState['remains'][number] | null {
   const before = st.remains.length;
   damagePlayer(st, victim, 9999, pick.victim.x - 10, pick.victim.y, 'shambler');
+  if (isDown(victim)) bleedOut(st, victim);
   if (victim.alive) return null;
   const remain = st.remains.slice(before).find((r) => r.source === 'victim');
   if (!remain) return null;
@@ -1230,7 +1232,16 @@ function crampedRoomChecks(world: World, spec: CaseSpec): CrampedCheck {
         ...p0, slot: 1, x: vx, y: vy, angle: 0, hp: 600, maxHp: 600, invuln: 0, alive: true
       };
       st.players.push(victim);
-      // Attacker inside the room: the 7 px knockback pushes the body outward.
+      // With a partner standing it is a fall, and the fallen stay in the room,
+      // where they can be reached.
+      const fall = { ...victim };
+      const { st: held } = setupState(SEED);
+      held.players.push(fall);
+      damagePlayer(held, fall, 9999, vx + ix * 14, vy + iy * 14, 'shambler');
+      if (!isDown(fall) || roomKey(world, fall.x, fall.y) !== pickKey(room)) continue;
+      // The last one standing: the 7 px knockback pushes the body outward, and
+      // its dressing still belongs to the room.
+      p0.alive = false;
       damagePlayer(st, victim, 9999, vx + ix * 14, vy + iy * 14, 'shambler');
       const remain = st.remains.find((r) => r.source === 'victim');
       const knockedOut = roomKey(world, victim.x, victim.y) !== pickKey(room);

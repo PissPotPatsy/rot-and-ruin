@@ -81,6 +81,13 @@ export interface PlayerState {
   flashlight: boolean;
   walkPhase: number;
   alive: boolean;
+  /** co-op: seconds left on the ground before it is over (0 or unset: not down) */
+  downT?: number;
+  /** how many times this survivor has gone down in the run */
+  downs?: number;
+  /** seconds of help so far, and the slot of whoever is giving it (-1: nobody) */
+  reviveT?: number;
+  reviveBy?: number;
   kills: number;
   level: number;
   xp: number;
@@ -350,6 +357,8 @@ export type SimEvent =
   | { t: 'gib'; x: number; y: number; r: number; kind?: EnemyKind }
   | { t: 'summon'; x: number; y: number }
   | { t: 'spit'; x: number; y: number; a: number; kind?: EnemyKind }
+  | { t: 'down'; x: number; y: number; player: number; secs: number }
+  | { t: 'revive'; x: number; y: number; player: number }
   | { t: 'death'; x: number; y: number; player: number }
   | { t: 'over' };
 

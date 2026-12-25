@@ -13,7 +13,7 @@ type ClipMethod =
   | 'flare' | 'hurt' | 'heal' | 'buy' | 'pickup' | 'crate' | 'switchWeapon'
   | 'melee' | 'dodge' | 'wave' | 'levelReady' | 'scream' | 'growl' | 'feed'
   | 'slam' | 'gib' | 'summon' | 'spit' | 'acidGlob' | 'acidWall' | 'acidCloud'
-  | 'flashOn' | 'flashOff' | 'death' | 'turn' | 'over'
+  | 'flashOn' | 'flashOff' | 'down' | 'death' | 'turn' | 'over'
   | 'step' | 'door' | 'elevator' | 'ui';
 
 export interface SoundCue {
@@ -84,6 +84,8 @@ for (const kind of ENEMY_KINDS) {
   SOUND_CUES[`hurt:${kind}`] = cue(`hurt:${kind}`, 'sfx', 3, 'hurt');
 }
 SOUND_CUES.heal = cue('heal', 'sfx', 3, 'heal');
+SOUND_CUES.down = cue('down', 'sfx', 3, 'down');
+SOUND_CUES.revive = cue('revive', 'sfx', 3, 'heal');
 for (const kind of PICKUP_KINDS) {
   SOUND_CUES[`pickup:${kind}`] = cue(`pickup:${kind}`, 'sfx',
     kind === 'weapon' ? 4 : 2, kind === 'weapon' ? 'buy' : 'pickup');
@@ -237,6 +239,8 @@ export const AUDIO_AUDIT_EVENTS: SimEvent[] = [
   { t: 'summon', x: 0, y: 0 },
   { t: 'spit', x: 0, y: 0, a: 0 },
   { t: 'spit', x: 0, y: 0, a: 0, kind: 'spitter' },
+  { t: 'down', x: 0, y: 0, player: 0, secs: 20 },
+  { t: 'revive', x: 0, y: 0, player: 0 },
   { t: 'death', x: 0, y: 0, player: 0 },
   { t: 'over' }
 ];

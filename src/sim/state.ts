@@ -3,7 +3,7 @@ import {
   DAY_CYCLE, PLAYER_R, SPAWN_RADIUS_DEFAULT, WAVE_DUR, WORLD_H, WORLD_W, WEAPONS
 } from './config';
 import type { Decal, PickupKind, PlayerState, SimState, WeaponId, WeaponSlot, World } from './types';
-import { blocked, genWorld } from './world';
+import { blocked, genWorld, worldSteps } from './world';
 import { FLOORS, decodeHospitalSeed, genHospitalFloor, hospitalSeed, isHospitalSeed } from './hospital';
 import { decodeWalkinSeed, genWalkinFloor, isWalkinSeed } from './walkin';
 import { seedHospitalBlood, seedStreetBlood, seedWalkinBlood } from './gore';
@@ -36,13 +36,26 @@ export function getWorld(seed: number): World {
     } else {
       w = genWorld(seed);
     }
-    WORLD_CACHE.set(seed, w);
-    if (WORLD_CACHE.size > 8) {
-      const first = WORLD_CACHE.keys().next().value;
-      if (first !== undefined && first !== seed) WORLD_CACHE.delete(first);
-    }
+    cacheWorld(seed, w);
   }
   return w;
+}
+
+function cacheWorld(seed: number, w: World): void {
+  WORLD_CACHE.set(seed, w);
+  if (WORLD_CACHE.size > 8) {
+    const first = WORLD_CACHE.keys().next().value;
+    if (first !== undefined && first !== seed) WORLD_CACHE.delete(first);
+  }
+}
+
+/** Build a town ahead of time, one building per step. When it is done,
+    `getWorld` has it at once. */
+export function* prepareWorld(seed: number): Generator<void> {
+  // only the street is built in pieces; the other floors are small
+  if (WORLD_CACHE.has(seed) || isHospitalSeed(seed) || isWalkinSeed(seed)) return;
+  const w = yield* worldSteps(seed);
+  if (!WORLD_CACHE.has(seed)) cacheWorld(seed, w);
 }
 
 export interface DayPhase {
@@ -328,6 +341,11 @@ export function copyRunStats(src: PlayerState, dst: PlayerState): void {
   dst.damageTaken = src.damageTaken;
   dst.flashlight = src.flashlight;
   dst.alive = src.alive;
+  // a fallen partner is dragged along: the same clock, and it does not restart
+  dst.downT = src.downT;
+  dst.downs = src.downs;
+  dst.reviveT = 0;
+  dst.reviveBy = -1;
   dst.angle = src.angle;
   dst.reloading = 0;
   dst.fireCd = 0;

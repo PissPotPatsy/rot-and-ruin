@@ -242,6 +242,20 @@ export function carveBuildingInteriors(
   rand: () => number,
   opts: CarveOptions = {}
 ): CarveResult {
+  const steps = carveSteps(world, rand, opts);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** The same work with a pause before each building, for a caller that has a
+    screen to keep moving. The town does not depend on the pauses. */
+export function* carveSteps(
+  world: CarveWorld,
+  rand: () => number,
+  opts: CarveOptions = {}
+): Generator<void, CarveResult> {
   const doors: Doorway[] = [];
   let stairsOut: StairInfo | undefined;
   // A tag names a facade or trade, not a sealed box. Landmarks, the hospital
@@ -255,6 +269,7 @@ export function carveBuildingInteriors(
   for (const b of buildings) {
     // a previous apron pass may have removed this marker; never carve a ghost
     if (!world.rects.includes(b)) continue;
+    yield;
     // A rotated house is carved in its own local frame, then the whole
     // floor plan turns once around the lot centre. The building rect holds
     // its world AABB in x/y/w/h and its local dimensions in rw/rh.

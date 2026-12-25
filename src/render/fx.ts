@@ -285,6 +285,7 @@ export class FX {
           this.ring(e.x, e.y, 8, 46, 0.3, 'rgba(200,60,40,0.45)', 2);
           break;
         }
+        case 'revive':
         case 'heal': {
           this.burst(e.x, e.y, 'spark', 10, 70, 0.6, 2, 'rgba(150,224,120,0.85)', TAU);
           break;

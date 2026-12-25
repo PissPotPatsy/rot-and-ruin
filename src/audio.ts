@@ -1778,6 +1778,11 @@ export class AudioBus {
         case 'acidGlob': if (e.t === 'acid' && e.impact === 'glob') this.acidGlob(pan); break;
         case 'acidWall': if (e.t === 'acid' && e.impact === 'wall') this.acidWall(pan); break;
         case 'acidCloud': if (e.t === 'acid' && e.impact === 'cloud') this.acidCloud(pan); break;
+        case 'down':
+          // the fall, without the final sting: this one is not over yet
+          this.hurt();
+          this.bodyFall(pan);
+          break;
         case 'death':
           if (e.t === 'death') {
             this.death();
