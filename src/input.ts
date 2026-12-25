@@ -1,4 +1,5 @@
 import { PRESS, clamp, emptyInput, type InputState } from './core';
+import { safeInsets, type Insets } from './phone';
 
 /* ============================================================
    input — one local player on mouse and keys, or touch on a phone.
@@ -35,6 +36,8 @@ export interface TouchButton {
   y: number;
   r: number;
   label: string;
+  /** when it was last pressed (performance.now), for the press flash */
+  at?: number;
 }
 
 export interface TouchFrame {
@@ -44,6 +47,12 @@ export interface TouchFrame {
   vitalsY: number;
   /** top of the partner chip */
   mateY: number;
+  /** clear of the notch: extra room at the left, right and top edges */
+  left: number;
+  right: number;
+  top: number;
+  /** where the kill feed starts, under the radar */
+  feedY: number;
 }
 
 export interface TouchUI {
@@ -71,6 +80,7 @@ const emptyStick = (): TouchStick => ({
 
 const TOUCH_ACTION: Record<string, number> = {
   medkit: PRESS.medkit,
+  light: PRESS.flash,
   flare: PRESS.flare,
   lure: PRESS.lure,
   craft: PRESS.craft,
@@ -86,30 +96,46 @@ const TOUCH_ACTION: Record<string, number> = {
  * resize. Sizes key off the short side, so a landscape phone gets thumb-sized
  * controls instead of desktop-sized ones.
  */
-function layoutTouch(t: TouchUI, vw: number, vh: number): TouchUI {
+const NO_INSET: Insets = { l: 0, r: 0, t: 0, b: 0 };
+/** the radar's box on a small screen, from the HUD */
+const RADAR = 92;
+const EDGE = 12;
+
+function layoutTouch(t: TouchUI, vw: number, vh: number, inset: Insets = NO_INSET): TouchUI {
   const short = Math.min(vw, vh);
   const sr = clamp(short * 0.085, 30, 46);
-  const sy = vh - sr - 22;
+  // the stick's name sits under its ring; the home bar needs its own room
+  const sy = vh - sr - 22 - Math.max(0, inset.b - 8);
   // the pad lives in the band between the radar above and the thumb rest below,
   // and shrinks to fit when a landscape phone leaves it very little room
-  const padBottom = Math.min(vh - 84, sy - sr - 10);
-  const r = clamp(Math.min(short * 0.05, (padBottom - 112) / 4.3), 18, 32);
+  const padBottom = Math.min(vh - 84, sy - sr - 8);
+  const r = clamp(Math.min(short * 0.057, (padBottom - 112 - inset.t) / 4.3), 18, 32);
   const gap = r * 2.3;
-  const right = vw - r - 12;
+  const right = vw - r - EDGE - inset.r;
   const bottom = padBottom - r;
   const padTop = bottom - gap - r;
+  // pause and the flashlight sit beside the radar on a sideways phone, where a
+  // thumb reaches them but never brushes them; upright, the wave clock is there,
+  // so they go under it
+  const sr2 = 17;
+  const wide = vw >= 620;
+  const sideX = wide ? vw - inset.r - EDGE - RADAR - 14 - sr2 : vw - inset.r - EDGE - sr2;
+  const sideY = wide ? inset.t + EDGE + sr2 : inset.t + EDGE + RADAR + 12 + sr2;
+  const step = sr2 * 2 + 12;
   t.buttons = [
-    { id: 'medkit', x: right, y: bottom, r, label: '+' },
-    { id: 'dodge', x: right - gap, y: bottom, r, label: 'D' },
-    { id: 'reload', x: right - gap * 2, y: bottom, r, label: 'R' },
-    { id: 'melee', x: right - gap * 0.5, y: bottom - gap, r, label: '/' },
-    { id: 'swap', x: right - gap * 1.5, y: bottom - gap, r, label: 'S' },
-    { id: 'flare', x: right - gap * 2.5, y: bottom - gap, r, label: 'FLR' },
+    { id: 'medkit', x: right, y: bottom, r, label: 'HEAL' },
+    { id: 'dodge', x: right - gap, y: bottom, r, label: 'DODGE' },
+    { id: 'reload', x: right - gap * 2, y: bottom, r, label: 'RELOAD' },
+    { id: 'melee', x: right - gap * 0.5, y: bottom - gap, r, label: 'MELEE' },
+    { id: 'swap', x: right - gap * 1.5, y: bottom - gap, r, label: 'SWAP' },
+    { id: 'flare', x: right - gap * 2.5, y: bottom - gap, r, label: 'FLARE' },
     { id: 'lure', x: right - gap * 3, y: bottom, r, label: 'LURE' },
-    { id: 'craft', x: right - gap * 3.5, y: bottom - gap, r, label: 'MAKE' }
+    { id: 'craft', x: right - gap * 3.5, y: bottom - gap, r, label: 'MAKE' },
+    { id: 'pause', x: sideX, y: sideY, r: sr2, label: '' },
+    { id: 'light', x: wide ? sideX : sideX - step, y: wide ? sideY + step : sideY, r: sr2, label: '' }
   ];
-  Object.assign(t.move, { hx: sr + 22, hy: sy, r: sr });
-  Object.assign(t.aim, { hx: vw - sr - 22, hy: sy, r: sr });
+  Object.assign(t.move, { hx: sr + 22 + inset.l, hy: sy, r: sr });
+  Object.assign(t.aim, { hx: vw - sr - 22 - inset.r, hy: sy, r: sr });
   for (const s of [t.move, t.aim]) {
     if (!s.active) continue;
     // a rotation moves the whole frame under the thumb: stop steering until it moves
@@ -121,20 +147,27 @@ function layoutTouch(t: TouchUI, vw: number, vh: number): TouchUI {
   }
   // the readout sits left of the pad and above the thumbs; 160 is the highest it
   // may go before it would cross the vitals
-  const stripY = Math.max(padTop, 160);
+  const stripW = Math.round(clamp(vw * 0.46, 132, 214));
+  // upright there is no room beside the pad: the readout moves up over it
+  const beside = 12 + inset.l + stripW < right - gap * 3.5 - r - 6;
+  const stripY = Math.max(beside ? padTop : padTop - 52, 160 + inset.t);
   t.frame = {
-    strip: { x: 12, y: stripY, w: Math.round(clamp(vw * 0.46, 132, 214)), h: 42 },
-    vitalsY: 134,
-    mateY: clamp(sy - sr - 46, stripY + 58, vh - 60)
+    strip: { x: 12 + inset.l, y: stripY, w: stripW, h: 42 },
+    vitalsY: 134 + inset.t,
+    mateY: clamp(sy - sr - 46, stripY + 58, vh - 60),
+    left: inset.l,
+    right: inset.r,
+    top: inset.t,
+    feedY: inset.t + EDGE + RADAR + (wide ? 18 : 18 + step)
   };
   return t;
 }
 
-export function makeTouchUI(vw: number, vh: number): TouchUI {
+export function makeTouchUI(vw: number, vh: number, inset?: Insets): TouchUI {
   return layoutTouch({
     enabled: false, move: emptyStick(), aim: emptyStick(), buttons: [],
-    frame: { strip: { x: 0, y: 0, w: 0, h: 0 }, vitalsY: 0, mateY: 0 }
-  }, vw, vh);
+    frame: { strip: { x: 0, y: 0, w: 0, h: 0 }, vitalsY: 0, mateY: 0, left: 0, right: 0, top: 0, feedY: 0 }
+  }, vw, vh, inset);
 }
 
 export class Input {
@@ -157,6 +190,8 @@ export class Input {
   private originY = 0;
   onPause: (() => void) | null = null;
   onAnyInput: (() => void) | null = null;
+  /** a touch button was pressed: the game answers with a tick in the hand */
+  onButton: (() => void) | null = null;
   private wheel = 0;
   /** pointers currently down, so a stick whose pointer vanished can be freed */
   private down = new Set<number>();
@@ -181,7 +216,7 @@ export class Input {
     this.vw = vw;
     this.vh = vh;
     this.measure();
-    layoutTouch(this.touch, vw, vh);
+    layoutTouch(this.touch, vw, vh, safeInsets());
   }
 
   /**
@@ -375,12 +410,19 @@ export class Input {
     let hitD = Infinity;
     for (const b of this.touch.buttons) {
       const d = Math.hypot(q.x - b.x, q.y - b.y);
-      if (d < b.r * 1.3 && d < hitD) {
+      // the small corner buttons still get a thumb-sized target
+      if (d < Math.max(b.r * 1.3, 24) && d < hitD) {
         hitD = d;
         hit = b;
       }
     }
     if (hit) {
+      hit.at = performance.now();
+      this.onButton?.();
+      if (hit.id === 'pause') {
+        this.onPause?.();
+        return;
+      }
       const bit = TOUCH_ACTION[hit.id];
       if (bit) this.presses1 |= bit;
       return;

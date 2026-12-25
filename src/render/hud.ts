@@ -1,7 +1,7 @@
 import { TAU, clamp } from '../core';
 /** Minimap dots refresh this often, in seconds of game time. */
 const MAP_DOT_PERIOD = 0.1;
-import { WAVE_MODIFIERS, WEAPONS, flashlightLit, xpFor } from '../sim/config';
+import { DODGE_COST, WAVE_MODIFIERS, WEAPONS, flashlightLit, xpFor } from '../sim/config';
 import type { PlayerState, SimState, WeaponWall, World } from '../sim/types';
 import type { TouchUI } from '../input';
 import { dayPhase } from '../sim/state';
@@ -34,6 +34,119 @@ export function flashlightLabel(on: boolean, lit: boolean, compact: boolean): st
   if (!on) return '○ LIGHT OFF';
   if (lit) return '◉ LIGHT ON';
   return compact ? '◉ NO BEAM' : '◉ LIGHT ON · NO BEAM';
+}
+
+/** off: nothing to do now. on: ready. hot: this is the one you want. */
+type ButtonTone = 'off' | 'on' | 'hot';
+
+/** One picture per touch button, drawn in a box from -s to s. */
+function drawButtonIcon(g: CanvasRenderingContext2D, id: string, s: number, ink: string): void {
+  g.strokeStyle = ink;
+  g.fillStyle = ink;
+  g.lineWidth = Math.max(1.3, s * 0.24);
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  const line = (...p: number[]): void => {
+    g.beginPath();
+    g.moveTo(p[0] * s, p[1] * s);
+    for (let i = 2; i < p.length; i += 2) g.lineTo(p[i] * s, p[i + 1] * s);
+    g.stroke();
+  };
+  const arc = (x: number, y: number, r: number, a: number, b: number): void => {
+    g.beginPath();
+    g.arc(x * s, y * s, r * s, a, b);
+    g.stroke();
+  };
+  switch (id) {
+    case 'medkit':
+      g.fillRect(-0.3 * s, -0.95 * s, 0.6 * s, 1.9 * s);
+      g.fillRect(-0.95 * s, -0.3 * s, 1.9 * s, 0.6 * s);
+      break;
+    case 'use':
+      // a hand's worth of arrow into a tray
+      line(0, -1, 0, 0.35);
+      line(-0.5, -0.12, 0, 0.38, 0.5, -0.12);
+      line(-0.95, 0.35, -0.95, 0.95, 0.95, 0.95, 0.95, 0.35);
+      break;
+    case 'dodge':
+      line(-0.95, -0.7, -0.25, 0, -0.95, 0.7);
+      line(0.1, -0.7, 0.8, 0, 0.1, 0.7);
+      break;
+    case 'reload':
+      // three quarters of a turn, with the arrow head on its open end
+      arc(0, 0, 0.78, -Math.PI * 0.2, Math.PI * 1.25);
+      g.beginPath();
+      g.moveTo(1.12 * s, -0.62 * s);
+      g.lineTo(0.28 * s, -0.3 * s);
+      g.lineTo(0.94 * s, 0.22 * s);
+      g.closePath();
+      g.fill();
+      break;
+    case 'melee':
+      g.beginPath();
+      g.moveTo(1 * s, -1 * s);
+      g.lineTo(-0.2 * s, -0.12 * s);
+      g.lineTo(0.12 * s, 0.24 * s);
+      g.closePath();
+      g.fill();
+      line(-0.42, -0.2, 0.2, 0.46);
+      line(-0.16, 0.16, -0.86, 0.9);
+      break;
+    case 'swap':
+      line(-0.85, -0.42, 0.85, -0.42);
+      line(0.45, -0.86, 0.9, -0.42, 0.45, 0.02);
+      line(0.85, 0.52, -0.85, 0.52);
+      line(-0.45, 0.08, -0.9, 0.52, -0.45, 0.96);
+      break;
+    case 'flare':
+      line(-0.75, 0.95, 0.12, 0.02);
+      line(0.45, -0.32, 0.5, -0.95);
+      line(0.5, -0.28, 1, -0.62);
+      line(0.52, -0.2, 1, 0.12);
+      line(0.2, -0.42, -0.1, -0.9);
+      break;
+    case 'lure':
+      g.beginPath();
+      g.arc(-0.55 * s, 0, 0.34 * s, 0, TAU);
+      g.fill();
+      arc(-0.55, 0, 0.82, -0.8, 0.8);
+      arc(-0.55, 0, 1.35, -0.7, 0.7);
+      break;
+    case 'craft':
+      line(-0.8, 0.9, 0.2, -0.18);
+      g.save();
+      g.lineWidth *= 1.9;
+      line(-0.24, -0.72, 0.72, 0.18);
+      g.restore();
+      break;
+    case 'pause':
+      g.fillRect(-0.62 * s, -0.8 * s, 0.42 * s, 1.6 * s);
+      g.fillRect(0.2 * s, -0.8 * s, 0.42 * s, 1.6 * s);
+      break;
+    case 'light': {
+      // a torch held at a slant, throwing a solid beam
+      g.save();
+      g.rotate(-Math.PI / 4);
+      g.fillRect(-1.25 * s, -0.24 * s, 0.85 * s, 0.48 * s);
+      g.beginPath();
+      g.moveTo(-0.44 * s, -0.24 * s);
+      g.lineTo(-0.12 * s, -0.46 * s);
+      g.lineTo(-0.12 * s, 0.46 * s);
+      g.lineTo(-0.44 * s, 0.24 * s);
+      g.closePath();
+      g.fill();
+      g.globalAlpha *= 0.5;
+      g.beginPath();
+      g.moveTo(0.06 * s, -0.42 * s);
+      g.lineTo(1.35 * s, -0.95 * s);
+      g.lineTo(1.35 * s, 0.95 * s);
+      g.lineTo(0.06 * s, 0.42 * s);
+      g.closePath();
+      g.fill();
+      g.restore();
+      break;
+    }
+  }
 }
 
 /** Everything the HUD needs from the frame: one object instead of nine arguments. */
@@ -211,7 +324,7 @@ export class Hud {
     if (view.showFps) this.drawFps(ctx, L, view);
     this.drawCrosshair(ctx, L, me);
     if (st.players.length > 1) this.drawMate(ctx, L, st, me);
-    if (view.touch) this.drawTouch(ctx, view.touch);
+    if (view.touch) this.drawTouch(ctx, view.touch, st, self);
     if (st.players.length > 1) this.drawTags(ctx, L, st, view.cam);
     if (view.minimap) this.drawMinimap(ctx, L, st, world, me);
     this.drawBanner(ctx, L);
@@ -223,7 +336,7 @@ export class Hud {
 
   private drawVitals(ctx: CanvasRenderingContext2D, L: HudLayout, st: SimState, p: PlayerState, time: number): void {
     const pad = L.compact ? 14 : 24;
-    const x = pad;
+    const x = pad + (L.touch ? L.touch.frame.left : 0);
     // on a phone the bottom corners belong to the thumbs
     const y = L.touch ? L.touch.frame.vitalsY : L.h - pad;
     const barW = L.compact ? 148 : 208;
@@ -283,6 +396,9 @@ export class Hud {
       ctx.font = `700 8px ${MONO}`;
       ctx.fillText('WINDED', x + barW * 0.72 + 8, stY + 3);
     }
+
+    // on a phone the buttons carry the medkits, the light, flares and lures
+    if (L.touch) return;
 
     // medkits: sockets then crosses, one fill per state instead of one per shape
     const kitX = x + barW + 16;
@@ -353,7 +469,7 @@ export class Hud {
 
   private drawUsePrompt(ctx: CanvasRenderingContext2D, L: HudLayout, st: SimState, me: PlayerState): void {
     if (!st.hudPrompt || !me.alive) return;
-    const action = L.touch ? 'TAP +  ·  ' : 'E  ·  ';
+    const action = L.touch ? 'TAP USE  ·  ' : 'E  ·  ';
     const text = action + st.hudPrompt;
     // keep clear of the wall-shop row under it on short screens
     const y = L.touch
@@ -382,7 +498,7 @@ export class Hud {
     const p = st.players[0] === me ? st.players[1] : st.players[0];
     if (!p) return;
     const name = 'P' + (p.slot + 1);
-    const x = L.compact ? 14 : 24;
+    const x = (L.compact ? 14 : 24) + (L.touch ? L.touch.frame.left : 0);
     const y = L.touch ? L.touch.frame.mateY : 56;
     ctx.textAlign = 'left';
     ctx.font = `800 10px ${MONO}`;
@@ -408,7 +524,7 @@ export class Hud {
 
   /* ---------------- touch controls ---------------- */
 
-  private drawTouch(ctx: CanvasRenderingContext2D, t: TouchUI): void {
+  private drawTouch(ctx: CanvasRenderingContext2D, t: TouchUI, st: SimState, me: PlayerState): void {
     // the input laid these circles out; the HUD only draws them where they live
     const stick = (s: TouchUI['move'], label: string): void => {
       const R = s.r;
@@ -445,31 +561,115 @@ export class Hud {
       ctx.fillStyle = `rgba(214,216,200,${s.active ? 0.55 : 0.3})`;
       ctx.font = `700 8px ${MONO}`;
       ctx.textAlign = 'center';
-      // labels only show while the ring is at rest: once a thumb is on it they
-      // would be dragged into the action pad, and by then the stick is obvious
-      if (!s.active) ctx.fillText(label, s.hx, s.hy - R - 8);
+      // the name sits under the ring, clear of the action pad above, and only
+      // while it is at rest: with a thumb on it the stick is obvious
+      if (!s.active) ctx.fillText(label, s.hx, s.hy + R + 13);
     };
     stick(t.move, 'MOVE');
     stick(t.aim, 'AIM');
 
+    const now = typeof performance === 'undefined' ? 0 : performance.now();
     for (const b of t.buttons) {
-      ctx.fillStyle = 'rgba(8,12,10,0.52)';
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(232,180,90,0.42)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, TAU);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(236,232,214,0.82)';
-      ctx.font = `800 ${Math.round(b.r * 0.52)}px ${MONO}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(b.label, b.x, b.y + 1);
-      ctx.textBaseline = 'alphabetic';
+      const k = this.buttonLook(b.id, st, me);
+      const label = k.label ?? b.label;
+      // a plate, its picture and its word never change on their own: one image
+      const img = this.buttonSprite(ctx, b.id, label, b.r, k.tone);
+      const half = b.r + 3;
+      ctx.drawImage(img, b.x - half, b.y - half, half * 2, half * 2);
+      if (b.at !== undefined && now - b.at < 140) {
+        ctx.fillStyle = `rgba(255,226,160,${0.34 * (1 - (now - b.at) / 140)})`;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, TAU);
+        ctx.fill();
+      }
+      if (k.count !== undefined && k.count > 0) {
+        const cx = b.x + b.r * 0.72;
+        const cy = b.y - b.r * 0.72;
+        ctx.fillStyle = AMBER;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 7, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = '#15120a';
+        ctx.font = `800 9px ${MONO}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(Math.min(99, k.count)), cx, cy + 0.5);
+        ctx.textBaseline = 'alphabetic';
+      }
     }
     ctx.textAlign = 'left';
+  }
+
+  /** What a button says right now: its word, how it is lit, and how many are left. */
+  private buttonLook(id: string, st: SimState, p: PlayerState): { tone: ButtonTone; label?: string; count?: number } {
+    switch (id) {
+      case 'medkit': {
+        // the same button opens, buys and swaps when something is underfoot
+        const near = p.alive && (!!st.hudPrompt || !!floorSwapUnder(st, p) || !!nearestWall(st, p));
+        if (near) return { tone: 'hot', label: 'USE' };
+        const hurt = p.hp < p.maxHp * 0.45;
+        return { tone: p.medkits <= 0 ? 'off' : hurt ? 'hot' : 'on', count: p.medkits };
+      }
+      case 'dodge':
+        return { tone: p.dodgeCd > 0 || p.stamina < DODGE_COST ? 'off' : 'on' };
+      case 'reload': {
+        const slot = p.arsenal[p.cur];
+        if (!slot || WEAPONS[slot.id].melee || slot.reserve <= 0) return { tone: 'off' };
+        const cap = magSize(p, slot.id);
+        if (p.reloading > 0 || slot.mag >= cap) return { tone: 'off' };
+        return { tone: slot.mag <= cap * 0.25 ? 'hot' : 'on' };
+      }
+      case 'flare':
+        return { tone: p.flares > 0 ? 'on' : 'off', count: p.flares };
+      case 'lure':
+        return { tone: (p.lures ?? 0) > 0 ? 'on' : 'off', count: p.lures ?? 0 };
+      case 'light':
+        // lit only when the beam really shows: by day the lamp gives nothing
+        return { tone: !p.flashlight ? 'off' : flashlightLit(st.darkness) ? 'hot' : 'on' };
+      default:
+        return { tone: 'on' };
+    }
+  }
+
+  private buttonSprites = new Map<string, HTMLCanvasElement>();
+
+  private buttonSprite(
+    ctx: CanvasRenderingContext2D, id: string, label: string, r: number, tone: ButtonTone
+  ): HTMLCanvasElement {
+    // a test canvas may only record text and know no transform
+    const dpr = ctx.getTransform()?.a || 1;
+    const key = `${id}|${label}|${r.toFixed(2)}|${tone}|${dpr.toFixed(3)}`;
+    let c = this.buttonSprites.get(key);
+    if (c) return c;
+    // a rotation or a quality step changes the size: old sizes are dead weight
+    if (this.buttonSprites.size > 80) this.buttonSprites.clear();
+    c = document.createElement('canvas');
+    const half = r + 3;
+    c.width = c.height = Math.max(1, Math.ceil(half * 2 * dpr));
+    const g = c.getContext('2d')!;
+    g.setTransform(c.width / (half * 2), 0, 0, c.width / (half * 2), c.width / 2, c.width / 2);
+    g.fillStyle = tone === 'hot' ? 'rgba(74,48,14,0.78)' : 'rgba(8,12,10,0.6)';
+    g.beginPath();
+    g.arc(0, 0, r, 0, TAU);
+    g.fill();
+    g.strokeStyle = tone === 'hot' ? 'rgba(255,206,120,0.95)' : tone === 'on' ? 'rgba(232,180,90,0.5)' : 'rgba(200,200,180,0.2)';
+    g.lineWidth = tone === 'hot' ? 2 : 1.4;
+    g.stroke();
+    const ink = tone === 'hot' ? '#ffe2a8' : tone === 'on' ? 'rgba(240,236,220,0.92)' : 'rgba(214,216,200,0.36)';
+    g.save();
+    if (label) g.translate(0, -r * 0.2);
+    const s = label ? r * 0.44 : r * 0.52;
+    drawButtonIcon(g, label === 'USE' ? 'use' : id, s, ink);
+    g.restore();
+    if (label) {
+      g.fillStyle = ink;
+      g.font = `800 ${Math.max(6.5, r * 0.33).toFixed(1)}px ${MONO}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'alphabetic';
+      g.fillText(label, 0, r * 0.7);
+    }
+    this.buttonSprites.set(key, c);
+    return c;
   }
 
   /* ---------------- player tags in co-op ---------------- */
@@ -544,7 +744,8 @@ export class Hud {
     const tight = r.h < 75;
     const { x, y, w, h } = r;
     const right = x + w;
-    const magY = small ? y + 35 : y + h - (tight ? 20 : 22);
+    // the small strip: the count sits clear above the row of rounds
+    const magY = small ? y + 31 : y + h - (tight ? 20 : 22);
 
     ctx.fillStyle = 'rgba(5,9,7,0.62)';
     ctx.fillRect(x, y, w, h);
@@ -586,7 +787,7 @@ export class Hud {
       ctx.fillText('MAG ' + cap, labelX, y + 27);
 
       ctx.textAlign = 'right';
-      ctx.font = `800 ${small ? 22 : tight ? 30 : 36}px ${DISPLAY}`;
+      ctx.font = `800 ${small ? 19 : tight ? 30 : 36}px ${DISPLAY}`;
       ctx.fillStyle = slot.mag === 0 ? '#d08a7a' : INK;
       ctx.fillText(String(slot.mag), right - (small ? 44 : 60), magY);
       ctx.font = `700 ${small ? 10 : tight ? 12 : 14}px ${MONO}`;
@@ -599,7 +800,7 @@ export class Hud {
       const pipPad = small ? 10 : 12;
       const step = (w - pipPad * 2) / pips;
       const lit = Math.round((slot.mag / cap) * pips);
-      const pipY = y + h - (small ? 8 : 12);
+      const pipY = y + h - (small ? 6.5 : 12);
       const pipW = Math.max(1.4, step - 1.3);
       const pipH = small ? 2.6 : 3;
       if (lit > 0) {
@@ -742,7 +943,7 @@ export class Hud {
     const swap = floorSwapUnder(st, me);
     if (swap) {
       const out = swapTarget(me, swap.weapon);
-      const action = L.touch ? 'TAP + TO SWAP' : '[E] SWAP';
+      const action = L.touch ? 'TAP USE TO SWAP' : '[E] SWAP';
       this.promptBox(ctx, L, `${action} ${out ? WEAPONS[out.id].short : ''} FOR ${WEAPONS[swap.weapon].short}`, true, y);
       return;
     }
@@ -757,7 +958,7 @@ export class Hud {
   ): void {
     const def = WEAPONS[wall.weapon];
     const can = p.cash >= wall.price;
-    const action = L.touch ? 'TAP + TO BUY' : '[E] BUY';
+    const action = L.touch ? 'TAP USE TO BUY' : '[E] BUY';
     const name = wall.stock === 'ammo' ? 'AMMO' : wall.stock === 'lure' ? 'NOISEMAKER' : def.short;
     // a third gun replaces one: say which
     const out = wall.stock ? null : swapTarget(p, wall.weapon);
@@ -787,7 +988,7 @@ export class Hud {
   /* ---------------- performance readout ---------------- */
 
   private drawFps(ctx: CanvasRenderingContext2D, L: HudLayout, view: HudView): void {
-    const x = L.compact ? 14 : 24;
+    const x = (L.compact ? 14 : 24) + (L.touch ? L.touch.frame.left : 0);
     // above the vitals, not at the top: the start toast can cover the top row
     const y = L.touch ? L.touch.frame.vitalsY - 88 : L.h - (L.compact ? 102 : 112);
     const peak = view.peakMs > 25 && view.peakMs > view.frameMs * 1.35
@@ -965,8 +1166,8 @@ export class Hud {
   private drawMinimap(ctx: CanvasRenderingContext2D, L: HudLayout, st: SimState, world: World, me: PlayerState): void {
     const size = L.compact ? 92 : 148;
     const pad = L.compact ? 12 : 22;
-    const x = L.w - size - pad;
-    const y = pad;
+    const x = L.w - size - pad - (L.touch ? L.touch.frame.right : 0);
+    const y = pad + (L.touch ? L.touch.frame.top : 0);
     const s = size / world.w;
 
     ctx.save();
@@ -1114,8 +1315,8 @@ export class Hud {
   }
 
   private drawKillFeed(ctx: CanvasRenderingContext2D, L: HudLayout): void {
-    const x = L.w - (L.compact ? 14 : 24);
-    let y = L.h * 0.42;
+    const x = L.w - (L.compact ? 14 : 24) - (L.touch ? L.touch.frame.right : 0);
+    let y = L.touch ? L.touch.frame.feedY : L.h * 0.42;
     ctx.textAlign = 'right';
     for (const k of this.killFeed) {
       const a = clamp(k.life / 0.6, 0, 1);

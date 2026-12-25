@@ -119,7 +119,7 @@ export class Renderer {
   private peakHold = 0;
   private renderScale = 1;
   /** a touch screen: lighter post effects, 1.5x supersampling */
-  private phone = false;
+  phone = false;
   private lastSeed = -1;
   /** rooms already walked into or looked into, kept for this run */
   private roomSeen = new Map<number, Set<number>>();
@@ -372,7 +372,8 @@ export class Renderer {
     this.actorBuf.sort((a, b) => a.y - b.y);
     let enemiesInView = 0;
     for (const a of this.actorBuf) if (a.e) enemiesInView++;
-    this.updateQuality(dt, night, enemiesInView, settings);
+    // a paused frame has dt 0; a live one is judged on the real gap between frames
+    this.updateQuality(dt > 0 ? frameDt : 0, night, enemiesInView, settings);
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#0a0f0b';
@@ -524,7 +525,7 @@ export class Renderer {
   }
 
   private updateQuality(dt: number, night: number, enemies: number, settings: Settings): void {
-    const stage = this.qualityFallback.update(dt, night, enemies);
+    const stage = this.qualityFallback.update(dt, night, enemies, this.phone);
     const scale = STAGES[stage].scale;
     if (scale !== this.renderScale) {
       this.renderScale = scale;
@@ -1062,6 +1063,22 @@ export class Renderer {
       const sy = (this.pointerWorld.y - this.camY) * this.zoom + this.vh / 2;
       this.hud.aimX = sx;
       this.hud.aimY = sy;
+      if (this.touch?.enabled) {
+        // a phone is short: the point 260 ahead lands on the wave clock or off
+        // the screen. Slide it back along the aim until it is in the clear.
+        const ox = (me.x - this.camX) * this.zoom + this.vw / 2;
+        const oy = (me.y - this.camY) * this.zoom + this.vh / 2;
+        const dx = sx - ox;
+        const dy = sy - oy;
+        let k = 1;
+        if (dy < 0) k = Math.min(k, (oy - 58) / -dy);
+        else if (dy > 0) k = Math.min(k, (this.vh - 22 - oy) / dy);
+        if (dx < 0) k = Math.min(k, (ox - 22) / -dx);
+        else if (dx > 0) k = Math.min(k, (this.vw - 22 - ox) / dx);
+        k = Math.max(0.2, k);
+        this.hud.aimX = ox + dx * k;
+        this.hud.aimY = oy + dy * k;
+      }
     }
     this.hud.draw(ctx, st, world, me, {
       w: this.vw,

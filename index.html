@@ -162,6 +162,30 @@
     #craft .chint{display:none}
   }
 
+  /* .tap shows on a touch phone, .desk with a mouse */
+  body:not(.touch) .tap{display:none!important}
+  body.touch .desk{display:none!important}
+  /* a sideways phone is short and wide: use the width, so no menu hides below
+     the fold, and stay clear of the notch */
+  @media (max-height:480px) and (orientation:landscape){
+    .overlay{padding:8px max(14px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+    .sheet{width:min(720px,100%);max-height:100%;padding:16px 22px}
+    .kicker{margin-bottom:6px}
+    .btn{padding-top:10px;padding-bottom:10px}
+    .rule{margin:12px 0}
+    .stats{margin:10px 0}
+    .stats div{padding:8px 10px}
+    #title .sheet{width:min(780px,100%);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.06fr);column-gap:28px;align-items:center}
+    #title .brand{grid-area:1/1}
+    #title .menu{grid-area:1/2/3/3}
+    #title #metaLine{grid-area:2/1;margin:0;align-self:start}
+    #title .tail{display:none}
+    #title h1.title{font-size:clamp(38px,7.4vw,64px)}
+    #levelup .overlay-head{margin-bottom:10px}
+    .card{min-height:0;padding:14px 14px 30px}
+    .card .ico{margin-bottom:8px}
+  }
+
   #errLine{position:fixed;inset:0 0 auto 0;z-index:99;padding:10px 14px;display:none;
     background:rgba(52,10,8,.97);color:#ffd8d2;font:700 11px/1.7 var(--mono);letter-spacing:.04em;white-space:pre-wrap}
   .bootbar{margin-top:18px;height:2px;background:rgba(232,180,90,.18);overflow:hidden}
@@ -215,10 +239,13 @@
 <!-- ============ TITLE ============ -->
 <section id="title" class="overlay">
   <div class="sheet">
-    <p class="kicker">A survival shooter</p>
-    <h1 class="title">Rot <em>&amp;</em> Ruin</h1>
-    <p class="sub">The dead own the streets.<br />You own the night shift.</p>
-    <div class="rule"></div>
+    <div class="brand">
+      <p class="kicker">A survival shooter</p>
+      <h1 class="title">Rot <em>&amp;</em> Ruin</h1>
+      <p class="sub">The dead own the streets.<br />You own the night shift.</p>
+      <div class="rule"></div>
+    </div>
+    <div class="menu">
     <button class="btn primary" data-act="play">
       <span>Enter the ruins<small>Endless waves · 8 weapons · 11 horrors</small></span>
       <span class="k">▶</span>
@@ -232,10 +259,11 @@
       <span class="k">2P</span>
     </button>
     <div class="row">
-      <button class="btn ghost" data-act="howto"><span>Field manual</span><span class="k">H</span></button>
-      <button class="btn ghost" data-act="settings"><span>Options</span><span class="k">O</span></button>
+      <button class="btn ghost" data-act="howto"><span>Field manual</span><span class="k desk">H</span></button>
+      <button class="btn ghost" data-act="settings"><span>Options</span><span class="k desk">O</span></button>
     </div>
-    <div class="rule"></div>
+    </div>
+    <div class="rule tail"></div>
     <p class="muted" id="metaLine">No record yet. The street forgets nothing.</p>
   </div>
 </section>
@@ -250,7 +278,7 @@
       <div><b data-p="kills">0</b><span>Kills</span></div>
       <div><b data-p="time">0:00</b><span>Survived</span></div>
     </div>
-    <button class="btn primary" data-act="resume"><span>Resume</span><span class="k">ESC</span></button>
+    <button class="btn primary" data-act="resume"><span>Resume</span><span class="k desk">ESC</span></button>
     <button class="btn" data-act="settings"><span>Options</span></button>
     <button class="btn danger" data-act="abandon"><span>Abandon run</span></button>
   </div>
@@ -268,7 +296,7 @@
     </div>
     <p class="muted" data-d="verdict">The street keeps its count.</p>
     <div class="rule"></div>
-    <button class="btn primary" data-act="retry"><span>Again</span><span class="k">R</span></button>
+    <button class="btn primary" data-act="retry"><span>Again</span><span class="k desk">R</span></button>
     <button class="btn" data-act="title"><span>Back to the gate</span></button>
   </div>
 </section>
@@ -291,7 +319,7 @@
     <h2>Choose a floor</h2>
     <p class="muted">One stop, any floor. The current floor is marked.</p>
     <div class="floors" id="elevatorFloors"></div>
-    <button class="btn ghost" data-act="elevator-cancel"><span>Stay on this floor</span><span class="k">ESC</span></button>
+    <button class="btn ghost" data-act="elevator-cancel"><span>Stay on this floor</span><span class="k desk">ESC</span></button>
   </div>
 </section>
 
@@ -300,7 +328,20 @@
   <div class="sheet">
     <p class="kicker">Field manual</p>
     <h2>Staying alive</h2>
-    <div class="keys">
+    <div class="keys tap">
+      <kbd>Left thumb</kbd><span>Move. Push all the way to sprint (burns stamina)</span>
+      <kbd>Right thumb</kbd><span>Turn you and your gun. With auto-attack on you fire by yourself when a zombie is in front of you; holding a grenade, let go to throw it</span>
+      <kbd>HEAL / USE</kbd><span>Uses a medkit. When it glows and says USE it opens the door, buys from the rack or swaps for the gun at your feet</span>
+      <kbd>DODGE</kbd><span>Dodge roll: a moment when nothing can hurt you</span>
+      <kbd>RELOAD</kbd><span>Fill the magazine. It glows when the magazine is nearly empty</span>
+      <kbd>MELEE</kbd><span>Knife or nail bat: silent, no ammo</span>
+      <kbd>SWAP</kbd><span>Next weapon. The weapon panel shows what comes NEXT; frag, smoke and molotov are weapons too</span>
+      <kbd>FLARE</kbd><span>Lights a circle away from your beam</span>
+      <kbd>LURE</kbd><span>A noisemaker: the horde chases the beeping for 10 seconds</span>
+      <kbd>MAKE</kbd><span>The craft bench. The night keeps running while it is open</span>
+      <kbd>Beside the radar</kbd><span>Pause, and the flashlight. Switch the light off to be harder to see at night</span>
+    </div>
+    <div class="keys desk">
       <kbd>W A S D</kbd><span>Move — arrows work too in solo</span>
       <kbd>Mouse</kbd><span>Aim, <b>hold</b> to fire</span>
       <kbd>Shift</kbd><span>Sprint (burns stamina)</span>
@@ -364,6 +405,12 @@
     <div class="row-opt"><span>Auto-attack when facing a zombie</span>
       <div class="seg" data-set="autoFire"><button data-v="off">Off</button><button data-v="on">On</button></div>
     </div>
+    <div class="row-opt tap"><span>Vibration (Android)</span>
+      <div class="seg" data-set="haptics"><button data-v="off">Off</button><button data-v="on">On</button></div>
+    </div>
+    <div class="row-opt tap"><span>Full screen in a run (Android)</span>
+      <div class="seg" data-set="fullscreen"><button data-v="off">Off</button><button data-v="on">On</button></div>
+    </div>
     <div class="row-opt"><span>Minimap</span>
       <div class="seg" data-set="minimap"><button data-v="off">Off</button><button data-v="on">On</button></div>
     </div>
@@ -384,11 +431,11 @@
   <div class="sheet">
     <p class="kicker">Two bodies, one night</p>
     <h2>Co-op breach</h2>
-    <p>Two ways to bring a second survivor. Play side by side on one device, or link two phones. Both screens show your own survivor and your own HUD.</p>
-    <div class="rule"></div>
-    <h3>Two players, one device</h3>
-    <p class="muted">Player one uses the mouse and the left hand keys. Player two uses a gamepad, or I J K L to move, the arrow keys to aim and / to fire.</p>
-    <button class="btn primary" data-act="coop-start">
+    <p class="desk">Two ways to bring a second survivor. Play side by side on one device, or link two phones. Both screens show your own survivor and your own HUD.</p>
+    <div class="rule desk"></div>
+    <h3 class="desk">Two players, one device</h3>
+    <p class="muted desk">Player one uses the mouse and the left hand keys. Player two uses a gamepad, or I J K L to move, the arrow keys to aim and / to fire.</p>
+    <button class="btn primary desk" data-act="coop-start">
       <span>Breach with two<small>Second survivor spawns beside you</small></span><span class="k">▶</span>
     </button>
     <div class="rule"></div>

@@ -264,6 +264,45 @@ Not changed, measured: the detailed enemy rigs are the largest single drawing
 cost of a crowded night (about 2.6 ms of 14 ms here, ~560 path calls); caching
 them as sprites would change their look and is left for a separate decision.
 
+## Phone pass (2026-12-24)
+
+Controls
+- Phones could not pause and could not switch the flashlight off: both were
+  keyboard keys only. Two small buttons beside the radar do it now (under it
+  when the phone is upright).
+- The action buttons have a picture and a word instead of a letter, show how
+  many medkits, flares and noisemakers are left, dim when they would do nothing
+  and glow when wanted (reload on a nearly empty magazine, HEAL when hurt, USE at
+  a door, a rack or a gun on the floor).
+- The canvas HUD keeps clear of a notch or camera hole. It drew underneath it.
+- The aim marker no longer lands on the wave clock, and the round count no
+  longer sits on the magazine bar.
+- The menus use the width of a sideways phone: every title button and the co-op
+  Join button fit without scrolling. Phones get their own field manual.
+
+Smoothness (`src/phone.ts`, `src/render/quality.ts`)
+- A 120 Hz phone drew every picture twice. It now draws 60 a second. A 90 Hz
+  screen keeps every refresh, because skipping would leave it at 45.
+- Browser frame times wobble by up to a millisecond. In a test with a 0.8 ms
+  wobble at 60 Hz, 12-41% of frames ran no game step or two, which looks like a
+  stutter. Near-whole gaps are snapped and real drift is paid back: now none do.
+- The picture could only soften in a night horde of 100 or more. A phone may now
+  step down anywhere after 2 s below 45 fps. The step is undone if it did not
+  help (a battery saver holding 30 fps), and climbing back waits longer each
+  time it slows again.
+
+Phone
+- The screen stays awake during a run and in the co-op lobby. A phone that
+  locked while the partner picked an upgrade dropped the link.
+- Android: vibration for wounds, the shotgun, blasts, the boss, a level and
+  death, and full screen sideways when a run starts. Both can be turned off in
+  Options. iPhones offer web pages neither.
+
+Not changed: no rule, number or co-op message. Phones only gained the flashlight
+press that keyboards already sent.
+
+`python3 -I scripts/phone-check.py dist/index.html` checks all of this in Chrome.
+
 ## Checks
 
 Every `npm test` gate passes, including `feeding` (re-pinned to the new rooms)

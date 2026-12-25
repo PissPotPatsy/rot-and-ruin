@@ -35,6 +35,15 @@ npm run build   # type-check everything, then write dist/index.html
 `npm run typecheck` runs those checks on their own: the app first, then the
 headless frame harness in `scripts/`.
 
+## Phone check
+
+```sh
+python3 -I scripts/phone-check.py dist/index.html   # needs Playwright and Chrome
+```
+
+Plays the build at phone size with touch: the pause and light buttons, the notch,
+vibration, the wake lock, 60/90/120 Hz pacing and menus that fit.
+
 ## Performance budget
 
 ```sh
