@@ -12,6 +12,7 @@ import { createState, createWalkinState, getWorld, walkinStairSpawns } from '../
 import { walkinSeed } from '../src/sim/walkin';
 import { drainEvents, step } from '../src/sim/step';
 import { damagePlayer } from '../src/sim/act';
+import { bleedOut, isDown } from '../src/sim/revive';
 import { spawnEnemy } from '../src/sim/spawn';
 import { ENEMY_AI } from '../src/sim/lifecycle';
 import { CLOTHING_FURNITURE } from '../src/sim/furniture';
@@ -530,6 +531,7 @@ function feedingCase(spec: CaseSpec, shots: boolean): CaseResult {
   // Every victim prop must be new: old room gore must not satisfy the gate.
   const beforeProps = new Set(st.aftermath);
   damagePlayer(st, victim, 9999, pick.victim.x - 10, pick.victim.y, 'shambler');
+  if (isDown(victim)) bleedOut(st, victim);
   if (victim.alive) return { ok: false, key: spec.key, note: 'victim survived the kill', pixels: {} };
   const remain = st.remains.find((q) => q.source === 'victim');
   if (!remain) return { ok: false, key: spec.key, note: 'no victim remain', pixels: {} };

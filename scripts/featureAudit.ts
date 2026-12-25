@@ -3,10 +3,10 @@
    and crafting, floor guns, and the co-op snapshot packing. Each check runs
    the real sim and reports a named failure. */
 
-import { createState, createWalkinState, getWorld, walkinStairSpawns, registerWorld } from '../src/sim/state';
+import { createHospitalState, createState, createWalkinState, getWorld, walkinStairSpawns, registerWorld } from '../src/sim/state';
 import { step } from '../src/sim/step';
 import { spawnEnemy } from '../src/sim/spawn';
-import { alertNoise, choosePerk, explode, giveWeapon, GUN_SLOTS, isGun, SPRINT_NOISE } from '../src/sim/act';
+import { alertNoise, choosePerk, damagePlayer, explode, giveWeapon, GUN_SLOTS, isGun, SPRINT_NOISE } from '../src/sim/act';
 import { buildRunSave, resumeRun } from '../src/sim/save';
 import { blocked, buildingAt } from '../src/sim/world';
 import { carryFollowers, placeSurvivors, updateSurvivors } from '../src/sim/survivors';
@@ -14,8 +14,11 @@ import { RECIPES, canCraft, craft, searchables, SEARCH_TIME } from '../src/sim/c
 import { genWalkinFloor, walkinSeed } from '../src/sim/walkin';
 import { BARRICADE_HP, doorAt } from '../src/sim/barricade';
 import { emptyInput, PRESS } from '../src/core';
-import { STEP } from '../src/sim/config';
-import type { SimState, World } from '../src/sim/types';
+import { DOWN_LESS, DOWN_TIME, REVIVE_HP, REVIVE_TIME, STEP, WEAPONS } from '../src/sim/config';
+import { canReach, isDown } from '../src/sim/revive';
+import { isRotated } from '../src/sim/geom';
+import { smoothCheck } from './smoothAudit';
+import type { PlayerInput, SimState, World } from '../src/sim/types';
 import { DecalSender, DecalReceiver, hostSnapshot, packSnapshot, unpackSnapshot, INTEREST_R } from '../src/net';
 import { pack as bpPack, unpack as bpUnpack } from 'peerjs-js-binarypack';
 
@@ -711,6 +714,149 @@ function speedCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']
   for (const m of bad) fail(`speed: ${m}`);
 }
 
+/** Co-op: a fall is not the end while a partner stands. Standing still beside
+    them gets them up; walls, walking, time and a second fall do not help. */
+function reviveCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const world = getWorld(424242);
+  const bad: string[] = [];
+  const idle = (n = 2): PlayerInput[] => Array.from({ length: n }, () => ({ ...emptyInput(0) }));
+  const fresh = (players = 2): SimState => {
+    const st = createState(424242, players);
+    st.enemies.length = 0;
+    st.weaponWalls.length = 0;
+    st.spawnRadius = 1e5;
+    st.spawnTimer = 1e9;
+    st.waveT = 1e9;
+    return st;
+  };
+  const run = (st: SimState, secs: number, each?: (t: number) => PlayerInput[]): string[] => {
+    const seen: string[] = [];
+    for (let t = 0; t < Math.round(secs * 60); t++) {
+      st.enemies.length = 0;
+      step(st, world, each ? each(t) : idle(st.players.length));
+      for (const e of st.events) if (e.t === 'down' || e.t === 'revive' || e.t === 'death' || e.t === 'over') seen.push(e.t);
+      st.events.length = 0;
+    }
+    return seen;
+  };
+  const floor = (st: SimState, i: number): void => {
+    st.players[i].invuln = 0;
+    damagePlayer(st, st.players[i], 1e6, st.players[i].x + 5, st.players[i].y, 'shambler');
+  };
+
+  // alone, zero health is still the end
+  const solo = fresh(1);
+  floor(solo, 0);
+  if (!solo.over || isDown(solo.players[0])) bad.push('a solo fall did not end the run');
+
+  // a fall, a partner beside, and up again at a share of health
+  const st = fresh();
+  const [a, b] = st.players;
+  a.x = b.x + 30;
+  a.y = b.y;
+  const remains0 = st.remains.length;
+  floor(st, 1);
+  if (st.over || !isDown(b)) bad.push('a fall with a partner standing ended it');
+  if (st.remains.length !== remains0) bad.push('a survivor who is only down left a body to turn');
+  if (!st.events.some((e) => e.t === 'down')) bad.push('no down event');
+  st.events.length = 0;
+  let seen = run(st, REVIVE_TIME - 0.3);
+  if (b.alive) bad.push('up too soon');
+  seen = run(st, 0.6);
+  metrics.reviveHp = Math.round(b.hp);
+  if (!b.alive || !seen.includes('revive')) bad.push('standing beside a partner did not pick them up');
+  if (Math.abs(b.hp - b.maxHp * REVIVE_HP) > 1.5) bad.push(`up at ${b.hp} health`);
+  if (b.invuln < 1) bad.push('no grace after getting up');
+
+  // the second fall leaves less time
+  floor(st, 1);
+  if (b.alive) { b.invuln = 0; floor(st, 1); }
+  metrics.secondDown = Math.round(b.downT ?? 0);
+  if ((b.downT ?? 0) !== DOWN_TIME - DOWN_LESS) bad.push(`second fall leaves ${b.downT}`);
+
+  // walking past does nothing; a hit on the helper costs progress
+  const walk = fresh();
+  walk.players[0].x = walk.players[1].x + 20;
+  walk.players[0].y = walk.players[1].y;
+  floor(walk, 1);
+  const wb = walk.players[1];
+  run(walk, 1.2, (t) => [{ ...emptyInput(0), mx: t % 24 < 12 ? 1 : -1 }, { ...emptyInput(0) }]);
+  if ((wb.reviveT ?? 0) > 0.5) bad.push(`walking about gave ${wb.reviveT!.toFixed(2)} s of help`);
+  run(walk, 1.2);
+  const had = wb.reviveT ?? 0;
+  walk.players[0].invuln = 0;
+  walk.players[0].hp = 100;
+  damagePlayer(walk, walk.players[0], 5, walk.players[0].x + 9, walk.players[0].y, 'shambler');
+  if (!((wb.reviveT ?? 0) < had - 0.3)) bad.push('a hit on the helper cost nothing');
+
+  // nobody comes: the time runs out, the body is left, the partner plays on
+  const alone = fresh();
+  alone.players[0].x = alone.players[1].x + 700;
+  floor(alone, 1);
+  const rem = alone.remains.length;
+  seen = run(alone, DOWN_TIME + 0.5);
+  if (!seen.includes('death') || isDown(alone.players[1]) || alone.players[1].alive) bad.push('the time never ran out');
+  if (alone.over) bad.push('one death ended a two-player run');
+  metrics.bodyLeft = alone.remains.length - rem;
+
+  // both down is the end
+  const both = fresh();
+  floor(both, 1);
+  floor(both, 0);
+  if (!both.over || both.players.some((p) => isDown(p))) bad.push('both down did not end the run');
+
+  // not through a wall
+  const wall = world.rects.find((r) => r.kind === 'building' && !isRotated(r) && r.w > 200 && r.h > 200);
+  if (wall) {
+    const far = fresh();
+    const [h, d] = far.players;
+    h.x = wall.x - 26; h.y = wall.y + wall.h / 2;
+    d.x = wall.x + 26; d.y = wall.y + wall.h / 2;
+    d.alive = false; d.hp = 0; d.downT = 10;
+    if (canReach(world, h, d)) bad.push('picked up through a wall');
+  }
+
+  // a lift carries the fallen along on the same clock; a save keeps it
+  const lift = fresh();
+  floor(lift, 1);
+  lift.players[1].downT = 7;
+  const up = createHospitalState(424242, 1, lift.players, [{ x: 1120, y: 700 }, { x: 1150, y: 700 }]);
+  if (!isDown(up.players[1]) || up.players[1].downT !== 7) bad.push('the lift lost the fallen partner');
+
+  // the horde leaves the fallen alone, and all of it goes for the helper
+  const horde = fresh();
+  floor(horde, 1);
+  horde.players[0].x = horde.players[1].x + 90;
+  horde.players[0].hp = horde.players[0].maxHp = 1e6;
+  const z = spawnEnemy(horde, 'shambler', horde.players[1].x - 60, horde.players[1].y);
+  z.aware = 5;
+  z.hp = z.maxHp = 1e6;
+  const hp0 = horde.players[0].hp;
+  for (let t = 0; t < 360; t++) {
+    step(horde, world, idle());
+    horde.events.length = 0;
+  }
+  if (!(horde.players[0].hp < hp0)) bad.push('the zombie by the body never turned on the helper');
+  for (const m of bad) fail(`revive: ${m}`);
+}
+
+/** Every bought gun has to beat the free pistol at its own job. */
+function gunCheck(fail: (m: string) => void, metrics: FeatureReport['metrics']): void {
+  const bad: string[] = [];
+  const spec = (id: 'pistol' | 'smg' | 'rifle'): number => {
+    const w = WEAPONS[id];
+    return (w.mag * w.dmg * w.pellets) / (w.mag * w.cd + w.reload);
+  };
+  metrics.dpsPistol = Math.round(spec('pistol'));
+  metrics.dpsSmg = Math.round(spec('smg'));
+  metrics.dpsRifle = Math.round(spec('rifle'));
+  if (spec('smg') < spec('pistol') * 1.2) bad.push('the SMG does not out-damage the pistol');
+  if (spec('rifle') < spec('smg') * 1.1) bad.push('the rifle does not out-damage the SMG');
+  if (WEAPONS.shotgun.pierce < 1) bad.push('buckshot stops in the first body');
+  if (WEAPONS.shotgun.dmg * WEAPONS.shotgun.pellets < 130) bad.push('a point-blank shell is weak');
+  for (const m of bad) fail(`guns: ${m}`);
+}
+
 export function featureAudit(): FeatureReport {
   const failures: string[] = [];
   const metrics: FeatureReport['metrics'] = {};
@@ -725,6 +871,9 @@ export function featureAudit(): FeatureReport {
   loadoutCheck(fail, metrics);
   molotovCheck(fail, metrics);
   speedCheck(fail, metrics);
+  reviveCheck(fail, metrics);
+  gunCheck(fail, metrics);
+  smoothCheck(fail, metrics);
   autoCheck(fail, metrics);
   netCheck(fail, metrics);
   return { ok: failures.length === 0, failures, metrics };

@@ -5,6 +5,7 @@ import { blocked, roomAt } from '../src/sim/world';
 import { step } from '../src/sim/step';
 import { spawnEnemy } from '../src/sim/spawn';
 import { damagePlayer, killEnemy } from '../src/sim/act';
+import { bleedOut, isDown } from '../src/sim/revive';
 import {
   ENEMY_AI, ENEMY_AI_STATES, ENEMY_RUNTIME_STATES, enemyAIState,
   type EnemyAIState, type EnemyRuntimeState
@@ -374,6 +375,9 @@ function aftermath(
   const beforeD = st.decals.length;
   const beforeA = st.aftermath.length;
   damagePlayer(st, p0, 9999, p0.x - 20, p0.y, 'shambler');
+  // with a partner standing it is only a fall: let the time run out
+  if (!isDown(p0)) fail('a co-op kill was not a fall first');
+  bleedOut(st, p0);
   if (p0.alive) fail('victim survived the real kill');
   if (st.remains.length === 0 || st.remains[st.remains.length - 1].source !== 'victim') {
     fail('victim remained without a turn record');
